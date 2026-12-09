@@ -95,4 +95,4 @@ Pushes to `main` automatically trigger [`.github/workflows/deploy.yml`](.github/
 
 ---
 
-Built as part of the **[CyberFeed](https://github.com/IHackPy/CyberFeed)** open security initiative.
+Built as part of the **[CyberFeed](https://ihackpy.github.io/CyberFeed/)** open security initiative.

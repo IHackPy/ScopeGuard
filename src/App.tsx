@@ -399,7 +399,7 @@ export function App() {
               GitHub
             </a>
             <a
-              href="https://github.com/IHackPy/CyberFeed"
+              href="https://ihackpy.github.io/CyberFeed/"
               target="_blank"
               rel="noopener noreferrer"
               className="text-cyan-400/90 underline-offset-2 hover:text-cyan-300 hover:underline"
