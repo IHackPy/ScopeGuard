@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useMemo, useRef } from 'react';
 
 interface CodeEditorProps {
   value: string;
@@ -7,68 +7,99 @@ interface CodeEditorProps {
   hasError?: boolean;
 }
 
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+interface Token {
+  text: string;
+  className: string;
 }
 
-function highlightJsonLine(line: string): string {
-  const escaped = escapeHtml(line);
-  // Highlight JSON keys, strings, booleans/null, numbers, and punctuation
-  return escaped.replace(
-    /(&quot;|")(\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*(&quot;|")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?/g,
-    (match, _q1, _body, _q2, colon, boolOrNull) => {
-      if (colon) {
-        return `<span class="text-sky-300">${match.slice(0, -colon.length)}</span><span class="text-slate-400">${colon}</span>`;
-      }
-      if (match.startsWith('"') || match.startsWith('&quot;')) {
-        return `<span class="text-emerald-300">${match}</span>`;
-      }
-      if (boolOrNull) {
-        return `<span class="text-amber-300">${match}</span>`;
-      }
-      return `<span class="text-violet-300">${match}</span>`;
+const JSON_TOKEN_RE =
+  /"(?:\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?/g;
+
+function tokenizeJsonLine(line: string): Token[] {
+  const tokens: Token[] = [];
+  let lastIndex = 0;
+  JSON_TOKEN_RE.lastIndex = 0;
+
+  let match: RegExpExecArray | null;
+  while ((match = JSON_TOKEN_RE.exec(line)) !== null) {
+    if (match.index > lastIndex) {
+      tokens.push({ text: line.slice(lastIndex, match.index), className: 'text-slate-300' });
     }
-  );
+    const full = match[0];
+    const colonSuffix = match[1];
+    if (colonSuffix) {
+      tokens.push({
+        text: full.slice(0, full.length - colonSuffix.length),
+        className: 'text-sky-300',
+      });
+      tokens.push({ text: colonSuffix, className: 'text-slate-400' });
+    } else if (full.startsWith('"')) {
+      tokens.push({ text: full, className: 'text-emerald-300' });
+    } else if (full === 'true' || full === 'false' || full === 'null') {
+      tokens.push({ text: full, className: 'text-amber-300' });
+    } else {
+      tokens.push({ text: full, className: 'text-violet-300' });
+    }
+    lastIndex = JSON_TOKEN_RE.lastIndex;
+  }
+
+  if (lastIndex < line.length) {
+    tokens.push({ text: line.slice(lastIndex), className: 'text-slate-300' });
+  }
+  return tokens.length > 0 ? tokens : [{ text: ' ', className: 'text-slate-300' }];
 }
 
-function highlightYamlLine(line: string): string {
-  const escaped = escapeHtml(line);
-  const commentIdx = escaped.indexOf('#');
-  let codePart = escaped;
-  let commentPart = '';
-  if (commentIdx !== -1 && (commentIdx === 0 || /\s/.test(escaped[commentIdx - 1]))) {
-    codePart = escaped.slice(0, commentIdx);
-    commentPart = `<span class="text-slate-500 italic">${escaped.slice(commentIdx)}</span>`;
+function tokenizeYamlValue(val: string): Token[] {
+  const trimmed = val.trim();
+  if (trimmed === 'true' || trimmed === 'false' || trimmed === 'null' || trimmed === '~') {
+    return [{ text: val, className: 'text-amber-300' }];
   }
+  if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+    return [{ text: val, className: 'text-violet-300' }];
+  }
+  return [{ text: val, className: 'text-emerald-300' }];
+}
 
-  const highlighted = codePart.replace(
-    /^(\s*(?:-\s+)?)([A-Za-z0-9_.:/-]+)(\s*:)(.*)$/,
-    (_full, indent, key, colon, rest) => {
-      const coloredRest = rest.replace(
-        /(".*?"|'.*?')|\b(true|false|null)\b/g,
-        (m: string, strLit: string, boolLit: string) => {
-          if (strLit) return `<span class="text-emerald-300">${strLit}</span>`;
-          if (boolLit) return `<span class="text-amber-300">${boolLit}</span>`;
-          return m;
-        }
-      );
-      return `<span class="text-slate-400">${indent}</span><span class="text-sky-300">${key}</span><span class="text-slate-400">${colon}</span><span class="text-emerald-200">${coloredRest}</span>`;
+function tokenizeYamlLine(line: string): Token[] {
+  // Split inline comment safely only when preceded by whitespace or at start
+  let commentIdx = -1;
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === "'" && !inDouble) inSingle = !inSingle;
+    else if (ch === '"' && !inSingle && line[i - 1] !== '\\') inDouble = !inDouble;
+    else if (ch === '#' && !inSingle && !inDouble && (i === 0 || /\s/.test(line[i - 1]))) {
+      commentIdx = i;
+      break;
     }
-  );
-
-  // If line is a list item value (e.g., `  - "*"` or `  - value`)
-  if (highlighted === codePart) {
-    const listFormatted = codePart.replace(
-      /^(\s*-\s+)(.*)$/,
-      (_full, dash, val) => `<span class="text-cyan-400">${dash}</span><span class="text-emerald-300">${val}</span>`
-    );
-    return listFormatted + commentPart;
   }
 
-  return highlighted + commentPart;
+  const codePart = commentIdx === -1 ? line : line.slice(0, commentIdx);
+  const commentPart = commentIdx === -1 ? '' : line.slice(commentIdx);
+  const tokens: Token[] = [];
+
+  const kvMatch = /^(\s*(?:-\s+)?)([A-Za-z0-9_.:/-]+)(\s*:)(.*)$/.exec(codePart);
+  if (kvMatch) {
+    if (kvMatch[1]) tokens.push({ text: kvMatch[1], className: 'text-cyan-400' });
+    tokens.push({ text: kvMatch[2], className: 'text-sky-300' });
+    tokens.push({ text: kvMatch[3], className: 'text-slate-400' });
+    if (kvMatch[4]) tokens.push(...tokenizeYamlValue(kvMatch[4]));
+  } else {
+    const listMatch = /^(\s*-\s+)(.*)$/.exec(codePart);
+    if (listMatch) {
+      tokens.push({ text: listMatch[1], className: 'text-cyan-400' });
+      tokens.push(...tokenizeYamlValue(listMatch[2]));
+    } else if (codePart) {
+      tokens.push({ text: codePart, className: 'text-slate-200' });
+    }
+  }
+
+  if (commentPart) {
+    tokens.push({ text: commentPart, className: 'text-slate-500 italic' });
+  }
+
+  return tokens.length > 0 ? tokens : [{ text: ' ', className: 'text-slate-300' }];
 }
 
 export const CodeEditor: React.FC<CodeEditorProps> = ({
@@ -81,10 +112,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const preRef = useRef<HTMLPreElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
 
-  const lines = value.split('\n');
-  const highlightedHtml = lines
-    .map((line) => (format === 'json' ? highlightJsonLine(line) : highlightYamlLine(line)) || ' ')
-    .join('\n');
+  const lines = useMemo(() => value.split('\n'), [value]);
+  const tokenizedLines = useMemo(
+    () => lines.map((line) => (format === 'json' ? tokenizeJsonLine(line) : tokenizeYamlLine(line))),
+    [lines, format]
+  );
 
   const handleScroll = () => {
     if (!textareaRef.current) return;
@@ -133,20 +165,31 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         ))}
       </div>
 
-      {/* Overlay container */}
+      {/* Overlay container: pure React JSX spans, zero dangerouslySetInnerHTML */}
       <div className="relative flex-1 overflow-hidden">
         <pre
           ref={preRef}
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 m-0 overflow-hidden whitespace-pre p-3 font-mono text-[12.5px] leading-[1.55] text-slate-200"
-          dangerouslySetInnerHTML={{ __html: highlightedHtml + '\n' }}
-        />
+        >
+          {tokenizedLines.map((tokens, lineIdx) => (
+            <React.Fragment key={lineIdx}>
+              {tokens.map((tok, tokIdx) => (
+                <span key={tokIdx} className={tok.className}>
+                  {tok.text}
+                </span>
+              ))}
+              {'\n'}
+            </React.Fragment>
+          ))}
+        </pre>
         <textarea
           ref={textareaRef}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onScroll={handleScroll}
           onKeyDown={handleKeyDown}
+          wrap="off"
           spellCheck={false}
           autoCapitalize="off"
           autoComplete="off"

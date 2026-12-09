@@ -1,5 +1,25 @@
 import type { AuditResult } from '../engine/scopeguardAuditor';
 
+/**
+ * Escapes untrusted input before embedding into Markdown prose or tables
+ * to prevent Markdown link injection, table breakout, or HTML/XSS rendering
+ * when pasted into Jira, GitHub, or GRC portals.
+ */
+function sanitizeMarkdownText(input: string): string {
+  return input
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/([\\`*_{}[\]()#+\-!|])/g, '\\$1');
+}
+
+function getSafeFence(content: string): string {
+  const matches = content.match(/`+/g);
+  const maxRun = matches ? Math.max(...matches.map((m) => m.length)) : 0;
+  return '`'.repeat(Math.max(3, maxRun + 1));
+}
+
 export function generateGrcMarkdown(result: AuditResult): string {
   const dateStr = result.analyzedAtIso.slice(0, 10);
   const { summary, findings } = result;
@@ -9,7 +29,7 @@ export function generateGrcMarkdown(result: AuditResult): string {
     ``,
     `> Generated locally by **ScopeGuard by CyberFeed** (100% Client-Side Zero-Trust AI Agent & MCP Auditor)  `,
     `> Assessment Date: \`${result.analyzedAtIso}\`  `,
-    `> Artifact Detected: **${result.artifactLabel}** (\`${result.format.toUpperCase()}\`)`,
+    `> Artifact Detected: **${sanitizeMarkdownText(result.artifactLabel)}** (\`${result.format.toUpperCase()}\`)`,
     ``,
     `---`,
     ``,
@@ -41,26 +61,27 @@ export function generateGrcMarkdown(result: AuditResult): string {
   } else {
     findings.forEach((f, idx) => {
       lines.push(
-        `### ${idx + 1}. [${f.severity.toUpperCase()}] ${f.title}`,
-        `- **Rule ID:** \`${f.ruleId}\``,
-        `- **OWASP / Standard Tags:** ${f.owaspTags.map((t) => `\`${t}\``).join(', ')}`,
-        `- **Affected Component:** \`${f.affectedComponent}\` (\`${f.jsonPath}\`)`,
-        `- **Evidence:** ${f.evidence}`,
-        `- **Attack Scenario:** ${f.attackScenario}`,
-        `- **Recommended Remediation:** ${f.remediationSummary}`,
+        `### ${idx + 1}. [${f.severity.toUpperCase()}] ${sanitizeMarkdownText(f.title)}`,
+        `- **Rule ID:** ${sanitizeMarkdownText(f.ruleId)}`,
+        `- **OWASP / Standard Tags:** ${f.owaspTags.map((t) => sanitizeMarkdownText(t)).join(', ')}`,
+        `- **Affected Component:** ${sanitizeMarkdownText(f.affectedComponent)} (${sanitizeMarkdownText(f.jsonPath)})`,
+        `- **Evidence:** ${sanitizeMarkdownText(f.evidence)}`,
+        `- **Attack Scenario:** ${sanitizeMarkdownText(f.attackScenario)}`,
+        `- **Recommended Remediation:** ${sanitizeMarkdownText(f.remediationSummary)}`,
         ``
       );
     });
   }
 
+  const fence = getSafeFence(result.hardenedConfigJson);
   lines.push(
     `---`,
     ``,
     `## 3. Recommended Hardened Least-Privilege Configuration`,
     ``,
-    `\`\`\`json`,
+    `${fence}json`,
     result.hardenedConfigJson,
-    `\`\`\``,
+    fence,
     ``,
     `---`,
     ``,

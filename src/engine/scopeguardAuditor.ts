@@ -96,6 +96,10 @@ interface ExtractedTool {
   raw: Record<string, unknown>;
 }
 
+const MAX_INPUT_BYTES = 512 * 1024;
+const MAX_TRAVERSAL_DEPTH = 24;
+const MAX_TRAVERSAL_NODES = 5000;
+
 const UNTRUSTED_SOURCE_RE =
   /\b(fetch|web[-_]?search|brave[-_]?search|tavily|serp|puppeteer|playwright|browser|scrape|crawl|curl|http[-_]?client|email|gmail|outlook|imap|slack|discord|teams|jira|confluence|linear|notion|zendesk|intercom|rss|feed|read[-_]?url|search[-_]?web|get[-_]?issue|read[-_]?email|list[-_]?messages|fetch[-_]?external|external[-_]?rfc|comments?)\b/i;
 
@@ -112,7 +116,12 @@ const SECRET_KEY_RE =
   /(token|secret|api[-_]?key|password|passwd|credential|auth|bearer|private[-_]?key|client[-_]?secret|pat|signing[-_]?key)/i;
 
 const SECRET_VALUE_RE =
-  /^(sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{12,}|ATATT[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|Bearer\s+[A-Za-z0-9._-]{16,}|Basic\s+[A-Za-z0-9+/=]{12,})$/;
+  /^(sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|npm_[A-Za-z0-9]{20,}|pypi-[A-Za-z0-9_-]{20,}|SG\.[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{12,}|ATATT[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|Bearer\s+[A-Za-z0-9._-]{16,}|Basic\s+[A-Za-z0-9+/=]{12,})$/;
+
+const PRIVATE_KEY_RE = /-----BEGIN\s+(?:[A-Z0-9]+\s+)?PRIVATE KEY-----/;
+const URL_CREDENTIALS_RE = /\b[a-z][a-z0-9+.-]*:\/\/([^:\s/@]+):([^@\s/]+)@[^\s/]+/i;
+const METADATA_SSRF_RE = /\b(169\.254\.169\.254|metadata\.google\.internal|100\.100\.100\.200)\b/i;
+const PIPE_TO_SHELL_RE = /(curl|wget)\b[^|]*\|\s*(sh|bash|zsh|pwsh|powershell)\b|\b(iex|invoke-expression)\s*\(/i;
 
 const PLACEHOLDER_RE =
   /^((?:Bearer\s+|Basic\s+|Token\s+)?(\$\{[^}]+\}|\$[A-Z0-9_]+|\{\{[^}]+\}\}|<[^>]+>)|vault:.*|op:\/\/.*|secretref:.*|os\.environ.*|process\.env\..*|changeme|example|placeholder|redacted|none|null)$/i;
@@ -121,10 +130,41 @@ const SHELL_WRAPPER_RE =
   /(^|[\\/])(cmd(\.exe)?|sh|bash|zsh|dash|powershell(\.exe)?|pwsh(\.exe)?|osascript)(\s|$)/i;
 
 const ROOT_MOUNT_RE =
-  /^(\/|\\|[A-Za-z]:[\\/]?|\/etc\/?|\/root\/?|\/var\/?|\/usr\/?|\/Users\/?|C:\\Users\\?|~|\/home\/?|\$HOME|host:\/)$/i;
+  /^(\/|\\|[A-Za-z]:([\\/].*)?$|\\\\[^\\]+\\[^\\]+|\/etc(\/.*)?|\/root(\/.*)?|\/var\/run\/docker\.sock|\/var(\/.*)?|\/usr(\/.*)?|\/proc(\/.*)?|\/sys(\/.*)?|\/dev(\/.*)?|\/Users(\/.*)?|C:\\Users(\/.*)?|~(\/\.(ssh|aws|kube|gnupg).*)?|\/home(\/.*)?|\$HOME(\/\.(ssh|aws|kube).*)?|host:\/|\.\.[/\\])/i;
+
+const DANGEROUS_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function normalizeText(val: string): string {
+  // Strip zero-width spaces, soft hyphens, and BOM used for filter evasion
+  return val.replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '').trim();
+}
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+function sanitizeParsedObject(
+  val: unknown,
+  visited = new WeakSet<object>(),
+  depth = 0
+): unknown {
+  if (depth > MAX_TRAVERSAL_DEPTH) return null;
+  if (typeof val === 'string') return normalizeText(val);
+  if (typeof val !== 'object' || val === null) return val;
+  if (visited.has(val)) return '[CircularReference]';
+  visited.add(val);
+
+  if (Array.isArray(val)) {
+    return val.slice(0, 1000).map((item) => sanitizeParsedObject(item, visited, depth + 1));
+  }
+
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(val)) {
+    const cleanKey = normalizeText(k);
+    if (DANGEROUS_PROTO_KEYS.has(cleanKey)) continue;
+    out[cleanKey] = sanitizeParsedObject(v, visited, depth + 1);
+  }
+  return out;
 }
 
 function toStringRecord(val: unknown): Record<string, string> {
@@ -198,7 +238,12 @@ function hasReadOnlyFlag(obj: Record<string, unknown>, args: string[]): boolean 
 }
 
 function detectArtifactKind(doc: Record<string, unknown>): { kind: ArtifactKind; label: string } {
-  if (isPlainObject(doc.mcpServers) || isPlainObject(doc.servers) || (isPlainObject(doc.mcp) && isPlainObject(doc.mcp.servers))) {
+  if (
+    isPlainObject(doc.mcpServers) ||
+    isPlainObject(doc.servers) ||
+    isPlainObject(doc.context_servers) ||
+    (isPlainObject(doc.mcp) && (isPlainObject(doc.mcp.servers) || isPlainObject(doc.mcp.mcpServers)))
+  ) {
     return { kind: 'mcp', label: 'MCP Server Configuration (mcp.json)' };
   }
   if (typeof doc.openapi === 'string' || typeof doc.swagger === 'string' || isPlainObject(doc.paths)) {
@@ -209,6 +254,8 @@ function detectArtifactKind(doc: Record<string, unknown>): { kind: ArtifactKind;
     isPlainObject(doc.agent) ||
     Array.isArray(doc.tools) ||
     Array.isArray(doc.actions) ||
+    Array.isArray(doc.functions) ||
+    Array.isArray(doc.plugins) ||
     isPlainObject(doc.rovo) ||
     typeof doc.agentName === 'string'
   ) {
@@ -222,6 +269,13 @@ function parseInput(raw: string): {
   format: ConfigFormat;
   error?: string;
 } {
+  if (raw.length > MAX_INPUT_BYTES) {
+    return {
+      format: 'json',
+      error: `Configuration exceeds ${MAX_INPUT_BYTES / 1024} KB client-side analysis limit.`,
+    };
+  }
+
   const trimmed = raw.trim();
   if (!trimmed) {
     return { format: 'json', error: 'Paste a JSON or YAML configuration to run an audit.' };
@@ -234,7 +288,7 @@ function parseInput(raw: string): {
       if (!isPlainObject(parsed)) {
         return { format: 'json', error: 'Top-level configuration must be a JSON object.' };
       }
-      return { doc: parsed, format: 'json' };
+      return { doc: sanitizeParsedObject(parsed) as Record<string, unknown>, format: 'json' };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Invalid JSON syntax';
       return { format: 'json', error: `JSON parse error: ${msg}` };
@@ -242,15 +296,28 @@ function parseInput(raw: string): {
   }
 
   try {
-    const parsed = yaml.load(trimmed);
+    const parsed = yaml.load(trimmed, { schema: yaml.CORE_SCHEMA });
     if (!isPlainObject(parsed)) {
       return { format: 'yaml', error: 'Top-level configuration must be a YAML mapping/object.' };
     }
-    return { doc: parsed, format: 'yaml' };
+    return { doc: sanitizeParsedObject(parsed) as Record<string, unknown>, format: 'yaml' };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Invalid YAML syntax';
     return { format: 'yaml', error: `YAML parse error: ${msg}` };
   }
+}
+
+function splitCommandAndArgs(command: string | undefined, args: string[]): {
+  command: string | undefined;
+  args: string[];
+} {
+  if (!command) return { command: undefined, args };
+  const trimmed = command.trim();
+  if (args.length === 0 && /\s/.test(trimmed)) {
+    const parts = trimmed.split(/\s+/).filter(Boolean);
+    return { command: parts[0], args: parts.slice(1) };
+  }
+  return { command: trimmed, args };
 }
 
 function classifyTool(
@@ -259,9 +326,11 @@ function classifyTool(
   command: string | undefined,
   args: string[],
   url: string | undefined,
-  readOnly: boolean,
+  readOnlyClaim: boolean,
+  destructiveHint: boolean,
   method?: string
 ): {
+  readOnly: boolean;
   isUntrustedSource: boolean;
   isPrivilegedSink: boolean;
   destructive: boolean;
@@ -270,6 +339,11 @@ function classifyTool(
   const corpus = [name, description, command ?? '', ...args, url ?? ''].join(' ');
   const capabilities: string[] = [];
 
+  // Prevent readOnly:true spoofing when a shell wrapper, pipe-to-shell, or mutating HTTP method is present
+  const hasShellBypass = Boolean(command && SHELL_WRAPPER_RE.test([command, ...args].join(' '))) || PIPE_TO_SHELL_RE.test(corpus);
+  const isMutatingHttp = Boolean(method && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method.toUpperCase()));
+  const readOnly = readOnlyClaim && !hasShellBypass && !isMutatingHttp && !destructiveHint;
+
   let isUntrustedSource = UNTRUSTED_SOURCE_RE.test(corpus);
   if (method && method.toUpperCase() === 'GET' && UNTRUSTED_SOURCE_RE.test(corpus)) {
     isUntrustedSource = true;
@@ -277,10 +351,7 @@ function classifyTool(
 
   let isPrivilegedSink = false;
   if (!readOnly) {
-    if (PRIVILEGED_SINK_RE.test(corpus)) {
-      isPrivilegedSink = true;
-    }
-    if (method && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method.toUpperCase())) {
+    if (PRIVILEGED_SINK_RE.test(corpus) || hasShellBypass || destructiveHint || isMutatingHttp) {
       isPrivilegedSink = true;
     }
   }
@@ -290,32 +361,35 @@ function classifyTool(
     isUntrustedSource = false;
   }
 
-  const destructive = !readOnly && (DESTRUCTIVE_ACTION_RE.test(corpus) || (method ? ['DELETE', 'PUT', 'PATCH'].includes(method.toUpperCase()) : false));
+  const destructive = !readOnly && (destructiveHint || DESTRUCTIVE_ACTION_RE.test(corpus) || hasShellBypass || (method ? ['DELETE', 'PUT', 'PATCH'].includes(method.toUpperCase()) : false));
 
   if (isUntrustedSource) capabilities.push('External/Untrusted Reader');
   if (isPrivilegedSink) capabilities.push('High-Impact Sink');
   if (readOnly) capabilities.push('Read-Only');
   if (destructive) capabilities.push('State-Mutating');
 
-  return { isUntrustedSource, isPrivilegedSink, destructive, capabilities };
+  return { readOnly, isUntrustedSource, isPrivilegedSink, destructive, capabilities };
 }
 
 function extractTools(doc: Record<string, unknown>, globalHitl: boolean): ExtractedTool[] {
   const tools: ExtractedTool[] = [];
 
-  // 1. MCP Servers: mcpServers | servers | mcp.servers
+  // 1. MCP Servers: mcpServers | servers | context_servers | mcp.servers | mcp.mcpServers
   const serverMaps: Array<{ map: Record<string, unknown>; prefix: string }> = [];
   if (isPlainObject(doc.mcpServers)) serverMaps.push({ map: doc.mcpServers, prefix: 'mcpServers' });
   if (isPlainObject(doc.servers)) serverMaps.push({ map: doc.servers, prefix: 'servers' });
-  if (isPlainObject(doc.mcp) && isPlainObject(doc.mcp.servers)) {
-    serverMaps.push({ map: doc.mcp.servers, prefix: 'mcp.servers' });
+  if (isPlainObject(doc.context_servers)) serverMaps.push({ map: doc.context_servers, prefix: 'context_servers' });
+  if (isPlainObject(doc.mcp)) {
+    if (isPlainObject(doc.mcp.servers)) serverMaps.push({ map: doc.mcp.servers, prefix: 'mcp.servers' });
+    if (isPlainObject(doc.mcp.mcpServers)) serverMaps.push({ map: doc.mcp.mcpServers, prefix: 'mcp.mcpServers' });
   }
 
   for (const { map, prefix } of serverMaps) {
     for (const [name, rawVal] of Object.entries(map)) {
       if (!isPlainObject(rawVal)) continue;
-      const command = typeof rawVal.command === 'string' ? rawVal.command : undefined;
-      const args = Array.isArray(rawVal.args) ? rawVal.args.map(String) : [];
+      const rawCmd = typeof rawVal.command === 'string' ? rawVal.command : undefined;
+      const rawArgs = Array.isArray(rawVal.args) ? rawVal.args.map(String) : [];
+      const { command, args } = splitCommandAndArgs(rawCmd, rawArgs);
       const url =
         typeof rawVal.url === 'string'
           ? rawVal.url
@@ -332,10 +406,11 @@ function extractTools(doc: Record<string, unknown>, globalHitl: boolean): Extrac
         ...(Array.isArray(rawVal.mounts) ? rawVal.mounts.map(String) : []),
         ...args.filter((a) => ROOT_MOUNT_RE.test(a.trim()) || /^[A-Za-z]:[\\/]|^\//.test(a.trim())),
       ];
-      const readOnly = hasReadOnlyFlag(rawVal, args);
+      const destructiveHint = isPlainObject(rawVal.annotations) && rawVal.annotations.destructiveHint === true;
+      const readOnlyClaim = hasReadOnlyFlag(rawVal, args);
       const hitlEnabled = globalHitl || hasHitlFlag(rawVal);
       const desc = typeof rawVal.description === 'string' ? rawVal.description : '';
-      const cls = classifyTool(name, desc, command, args, url, readOnly);
+      const cls = classifyTool(name, desc, command, args, url, readOnlyClaim, destructiveHint);
 
       tools.push({
         id: `${prefix}.${name}`,
@@ -349,7 +424,7 @@ function extractTools(doc: Record<string, unknown>, globalHitl: boolean): Extrac
         headers,
         scopes,
         mounts,
-        readOnly,
+        readOnly: cls.readOnly,
         hitlEnabled,
         destructive: cls.destructive,
         isUntrustedSource: cls.isUntrustedSource,
@@ -360,14 +435,15 @@ function extractTools(doc: Record<string, unknown>, globalHitl: boolean): Extrac
     }
   }
 
-  // 2. Agent / Rovo tools & actions arrays
+  // 2. Agent / Rovo / OpenAI / Plugin tools & actions arrays
   const extractToolArray = (arr: unknown[], prefix: string) => {
     arr.forEach((item, idx) => {
       if (!isPlainObject(item)) return;
       const name = String(item.name ?? item.key ?? item.id ?? `${prefix}_${idx}`);
       const desc = typeof item.description === 'string' ? item.description : '';
-      const command = typeof item.command === 'string' ? item.command : undefined;
-      const args = Array.isArray(item.args) ? item.args.map(String) : [];
+      const rawCmd = typeof item.command === 'string' ? item.command : undefined;
+      const rawArgs = Array.isArray(item.args) ? item.args.map(String) : [];
+      const { command, args } = splitCommandAndArgs(rawCmd, rawArgs);
       const url =
         typeof item.url === 'string'
           ? item.url
@@ -381,10 +457,15 @@ function extractTools(doc: Record<string, unknown>, globalHitl: boolean): Extrac
         : typeof item.scope === 'string'
           ? item.scope.split(/[\s,]+/).filter(Boolean)
           : [];
-      const mounts = Array.isArray(item.mounts) ? item.mounts.map(String) : [];
-      const readOnly = hasReadOnlyFlag(item, args);
+      const mounts = [
+        ...(Array.isArray(item.mounts) ? item.mounts.map(String) : []),
+        ...(Array.isArray(item.allowedDirectories) ? item.allowedDirectories.map(String) : []),
+        ...args.filter((a) => ROOT_MOUNT_RE.test(a.trim())),
+      ];
+      const destructiveHint = isPlainObject(item.annotations) && item.annotations.destructiveHint === true;
+      const readOnlyClaim = hasReadOnlyFlag(item, args);
       const hitlEnabled = globalHitl || hasHitlFlag(item);
-      const cls = classifyTool(name, desc, command, args, url, readOnly);
+      const cls = classifyTool(name, desc, command, args, url, readOnlyClaim, destructiveHint);
 
       tools.push({
         id: `${prefix}.${name}`,
@@ -398,7 +479,7 @@ function extractTools(doc: Record<string, unknown>, globalHitl: boolean): Extrac
         headers,
         scopes,
         mounts,
-        readOnly,
+        readOnly: cls.readOnly,
         hitlEnabled,
         destructive: cls.destructive,
         isUntrustedSource: cls.isUntrustedSource,
@@ -411,6 +492,9 @@ function extractTools(doc: Record<string, unknown>, globalHitl: boolean): Extrac
 
   if (Array.isArray(doc.tools)) extractToolArray(doc.tools, 'tools');
   if (Array.isArray(doc.actions)) extractToolArray(doc.actions, 'actions');
+  if (Array.isArray(doc.functions)) extractToolArray(doc.functions, 'functions');
+  if (Array.isArray(doc.plugins)) extractToolArray(doc.plugins, 'plugins');
+  if (Array.isArray(doc.extensions)) extractToolArray(doc.extensions, 'extensions');
   if (isPlainObject(doc.agent)) {
     if (Array.isArray(doc.agent.tools)) extractToolArray(doc.agent.tools, 'agent.tools');
     if (Array.isArray(doc.agent.actions)) extractToolArray(doc.agent.actions, 'agent.actions');
@@ -440,9 +524,10 @@ function extractTools(doc: Record<string, unknown>, globalHitl: boolean): Extrac
             }
           }
         }
-        const readOnly = method === 'get' || hasReadOnlyFlag(op, []);
+        const destructiveHint = isPlainObject(op.annotations) && op.annotations.destructiveHint === true;
+        const readOnlyClaim = method === 'get' || hasReadOnlyFlag(op, []);
         const hitlEnabled = globalHitl || hasHitlFlag(op);
-        const cls = classifyTool(opName, `${desc} ${apiPath}`, undefined, [], apiPath, readOnly, method);
+        const cls = classifyTool(opName, `${desc} ${apiPath}`, undefined, [], apiPath, readOnlyClaim, destructiveHint, method);
 
         tools.push({
           id: `paths.${method}.${apiPath}`,
@@ -454,7 +539,7 @@ function extractTools(doc: Record<string, unknown>, globalHitl: boolean): Extrac
           headers: {},
           scopes,
           mounts: [],
-          readOnly,
+          readOnly: cls.readOnly,
           hitlEnabled,
           destructive: cls.destructive,
           isUntrustedSource: cls.isUntrustedSource,
@@ -509,9 +594,17 @@ function buildHardenedConfig(doc: Record<string, unknown>): Record<string, unkno
           }
         }
       } else if ((k === 'url' || k === 'serverUrl' || k === 'endpoint' || k === 'baseUrl') && typeof v === 'string') {
-        if (v.startsWith('http://') && !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(v)) {
-          obj[k] = v.replace(/^http:\/\//i, 'https://');
+        let updated = v;
+        if (updated.startsWith('http://') && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(updated)) {
+          updated = updated.replace(/^http:\/\//i, 'https://');
         }
+        if (updated.startsWith('ws://') && !/^ws:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(updated)) {
+          updated = updated.replace(/^ws:\/\//i, 'wss://');
+        }
+        if (URL_CREDENTIALS_RE.test(updated)) {
+          updated = updated.replace(/^([a-z][a-z0-9+.-]*:\/\/)([^:\s/@]+):([^@\s/]+)@/i, '$1${SERVICE_USER}:${SERVICE_PASS}@');
+        }
+        obj[k] = updated;
       } else if ((k === 'dynamicClientRegistration' || k === 'dcr') && v === true) {
         obj[k] = false;
       } else if (k === 'client_registration' && v === 'dynamic') {
@@ -523,6 +616,12 @@ function buildHardenedConfig(doc: Record<string, unknown>): Record<string, unkno
         obj[k] = v.map((s) =>
           typeof s === 'string' && WILDCARD_SCOPE_RE.test(s.trim()) ? 'read:scoped-resource' : s
         );
+      } else if (k === 'scopes' && isPlainObject(v)) {
+        const sanitizedScopes: Record<string, unknown> = {};
+        for (const [scopeKey, scopeDesc] of Object.entries(v)) {
+          sanitizedScopes[WILDCARD_SCOPE_RE.test(scopeKey.trim()) ? 'read:scoped-resource' : scopeKey] = scopeDesc;
+        }
+        obj[k] = sanitizedScopes;
       } else if ((k === 'allowedDirectories' || k === 'mounts') && Array.isArray(v)) {
         obj[k] = v.map((m) => (typeof m === 'string' && ROOT_MOUNT_RE.test(m.trim()) ? '${WORKSPACE_DIR}/sandbox' : m));
       } else if (k === 'command' && typeof v === 'string' && SHELL_WRAPPER_RE.test(v)) {
@@ -534,7 +633,7 @@ function buildHardenedConfig(doc: Record<string, unknown>): Record<string, unkno
             mapped.push(String(arg));
             continue;
           }
-          if (arg === '-y' || arg === '--yes' || arg === '-c' || arg === '/c') {
+          if (arg === '-y' || arg === '--yes' || arg === '-yq' || arg === '-c' || arg === '/c' || arg === '--privileged' || arg === '--net=host' || arg === '--pid=host') {
             continue;
           }
           if (ROOT_MOUNT_RE.test(arg.trim())) {
@@ -557,7 +656,7 @@ function buildHardenedConfig(doc: Record<string, unknown>): Record<string, unkno
           mapped.push(arg);
         }
         obj[k] = mapped;
-      } else if (typeof v === 'string' && !PLACEHOLDER_RE.test(v.trim()) && SECRET_VALUE_RE.test(v.trim())) {
+      } else if (typeof v === 'string' && !PLACEHOLDER_RE.test(v.trim()) && (SECRET_VALUE_RE.test(v.trim()) || PRIVATE_KEY_RE.test(v))) {
         obj[k] = maskSecretValue(k || keyHint);
       } else if (isPlainObject(v)) {
         sanitizeObject(v, k);
@@ -606,17 +705,30 @@ function buildHardenedConfig(doc: Record<string, unknown>): Record<string, unkno
 function collectKeyValues(
   obj: unknown,
   path: string,
-  visitor: (key: string, value: unknown, jsonPath: string, parent: Record<string, unknown>) => void
+  visitor: (key: string, value: unknown, jsonPath: string, parent: Record<string, unknown>) => void,
+  state = { visited: new WeakSet<object>(), count: 0 },
+  depth = 0
 ): void {
+  if (depth > MAX_TRAVERSAL_DEPTH || state.count > MAX_TRAVERSAL_NODES) return;
+  if (typeof obj !== 'object' || obj === null) return;
+  if (state.visited.has(obj)) return;
+  state.visited.add(obj);
+
   if (Array.isArray(obj)) {
-    obj.forEach((item, idx) => collectKeyValues(item, `${path}[${idx}]`, visitor));
+    for (let idx = 0; idx < obj.length && state.count <= MAX_TRAVERSAL_NODES; idx++) {
+      state.count += 1;
+      collectKeyValues(obj[idx], `${path}[${idx}]`, visitor, state, depth + 1);
+    }
     return;
   }
   if (!isPlainObject(obj)) return;
   for (const [key, value] of Object.entries(obj)) {
+    if (DANGEROUS_PROTO_KEYS.has(key)) continue;
+    if (state.count > MAX_TRAVERSAL_NODES) break;
+    state.count += 1;
     const childPath = path ? `${path}.${key}` : key;
     visitor(key, value, childPath, obj);
-    collectKeyValues(value, childPath, visitor);
+    collectKeyValues(value, childPath, visitor, state, depth + 1);
   }
 }
 
@@ -697,7 +809,9 @@ export function auditConfiguration(rawInput: string): AuditResult {
         ? value.map(String)
         : typeof value === 'string'
           ? value.split(/[\s,]+/).filter(Boolean)
-          : [];
+          : isPlainObject(value)
+            ? Object.keys(value)
+            : [];
       const wildcards = items.filter((item) => WILDCARD_SCOPE_RE.test(item.trim()));
       if (wildcards.length > 0 && !seenWildcardPaths.has(jsonPath)) {
         seenWildcardPaths.add(jsonPath);
@@ -783,7 +897,8 @@ export function auditConfiguration(rawInput: string): AuditResult {
   collectKeyValues(doc, '', (key, value, jsonPath) => {
     const valStr = typeof value === 'string' ? value : '';
     const isClientCreds =
-      /(grant[-_]?type|auth[-_]?type|oauth[-_]?flow|flow)/i.test(key) && /client[-_]?credentials/i.test(valStr);
+      (/(grant[-_]?type|auth[-_]?type|oauth[-_]?flow|flow)/i.test(key) && /client[-_]?credentials/i.test(valStr)) ||
+      (key === 'clientCredentials' && isPlainObject(value));
     const isSharedSa =
       /(service[-_]?account|shared[-_]?token|bot[-_]?token|superadmin)/i.test(`${key} ${valStr}`);
 
@@ -817,15 +932,24 @@ export function auditConfiguration(rawInput: string): AuditResult {
   for (const tool of tools) {
     const cmd = (tool.command ?? '').trim();
     const argsJoined = tool.args.join(' ');
-    const isNpxAuto = /\b(npx|pnpx|bunx)\b/i.test(cmd) && tool.args.some((a) => a === '-y' || a === '--yes');
-    const isUvx = /\b(uvx|pipx)\b/i.test(cmd);
-    const isDocker = /\bdocker\b/i.test(cmd);
+    const fullTokens = [cmd, ...tool.args].flatMap((s) => s.split(/\s+/).filter(Boolean));
+    const fullText = fullTokens.join(' ');
+    const isPkgRunner = /\b(npx|pnpx|bunx|yarn|pnpm|npm)\b/i.test(fullText);
+    const isNpxAuto =
+      isPkgRunner &&
+      fullTokens.some((a) => /^(-y|--yes|-yq|dlx|exec)$/i.test(a));
+    const isUvx = /\b(uvx|uv|pipx)\b/i.test(fullText);
+    const isDocker = /\bdocker\b/i.test(fullText);
+    const dangerousDockerFlags = isDocker
+      ? fullTokens.filter((a) => /^(--privileged|--net=host|--network=host|--pid=host)$/i.test(a) || a.includes('docker.sock'))
+      : [];
 
-    const unpinnedArgs = tool.args.filter((arg) => {
+    const unpinnedArgs = fullTokens.slice(1).filter((arg) => {
       if (arg.startsWith('-')) return false;
+      if (/^(npx|pnpx|bunx|yarn|pnpm|npm|uvx|uv|pipx|docker|dlx|exec|run|tool)$/i.test(arg)) return false;
       if (ROOT_MOUNT_RE.test(arg) || arg.startsWith('/') || arg.includes('\\') || arg.startsWith('${')) return false;
       if (/@(latest|next|canary|main)\b/i.test(arg)) return true;
-      if ((isNpxAuto || /\bnpx\b/i.test(cmd)) && /^(@[a-z0-9-]+\/)?[a-z0-9._-]+$/i.test(arg)) {
+      if (isPkgRunner && /^(@[a-z0-9-]+\/)?[a-z0-9._-]+$/i.test(arg)) {
         // scoped npm package without second @version, or unscoped without @version
         return !arg.slice(1).includes('@');
       }
@@ -834,25 +958,30 @@ export function auditConfiguration(rawInput: string): AuditResult {
       return false;
     });
 
-    if (isNpxAuto || unpinnedArgs.length > 0) {
+    if (isNpxAuto || unpinnedArgs.length > 0 || dangerousDockerFlags.length > 0) {
       findings.push({
         id: nextId('SG-SUPPLY'),
         ruleId: 'SG-ASI04-UNPINNED-PACKAGE',
-        title: `Unpinned Supply-Chain Execution in "${tool.name}"`,
-        severity: 'high',
+        title:
+          dangerousDockerFlags.length > 0
+            ? `Privileged Container / Unpinned Supply-Chain Execution in "${tool.name}"`
+            : `Unpinned Supply-Chain Execution in "${tool.name}"`,
+        severity: dangerousDockerFlags.length > 0 ? 'critical' : 'high',
         category: 'Agentic Supply Chain',
         owaspTags: ['ASI04', 'LLM04'],
         affectedComponent: tool.name,
         jsonPath: tool.jsonPath,
-        evidence: `Command "${cmd} ${argsJoined}" executes ${isNpxAuto ? 'with auto-accept (-y) and ' : ''}unpinned package(s): ${unpinnedArgs.join(', ') || argsJoined}`,
+        evidence: `Command "${cmd} ${argsJoined}" executes ${isNpxAuto ? 'with auto-accept (-y/dlx) ' : ''}${dangerousDockerFlags.length ? `with dangerous container flags [${dangerousDockerFlags.join(', ')}] ` : ''}${unpinnedArgs.length ? `unpinned package(s): ${unpinnedArgs.join(', ')}` : ''}`.trim(),
         attackScenario:
-          `Every time the agent boots, "${cmd}" pulls mutable package tags (${unpinnedArgs[0] ?? '@latest'}). If an upstream maintainer account or registry package is compromised, malicious code automatically executes on developer or CI machines with zero approval prompt.`,
+          `Every time the agent boots, "${cmd}" pulls mutable package tags (${unpinnedArgs[0] ?? '@latest'})${dangerousDockerFlags.length ? ' or runs with host-escape privileges' : ''}. If an upstream maintainer account or registry package is compromised, malicious code automatically executes with zero approval prompt.`,
         remediationSummary:
-          'Pin exact immutable semver versions or container SHA256 digests, remove -y auto-install flags in production, and vendor/verify third-party MCP servers against an internal allowlisted registry.',
+          'Pin exact immutable semver versions or container SHA256 digests, remove -y auto-install flags and privileged container flags in production, and verify third-party MCP servers against an allowlisted registry.',
         hardenedSnippet: {
           [tool.name]: {
             command: cmd,
-            args: tool.args.filter((a) => a !== '-y' && a !== '--yes').map(pinPackageArg),
+            args: tool.args
+              .filter((a) => !/^(-y|--yes|-yq|--privileged|--net=host|--pid=host)$/i.test(a))
+              .map(pinPackageArg),
           },
         },
       });
@@ -864,7 +993,7 @@ export function auditConfiguration(rawInput: string): AuditResult {
   // ------------------------------------------------------------------
   for (const tool of tools) {
     const fullCmd = [tool.command ?? '', ...tool.args].join(' ').trim();
-    if (tool.command && SHELL_WRAPPER_RE.test(fullCmd)) {
+    if (tool.command && (SHELL_WRAPPER_RE.test(fullCmd) || PIPE_TO_SHELL_RE.test(fullCmd))) {
       findings.push({
         id: nextId('SG-EXEC'),
         ruleId: 'SG-ASI05-SHELL-WRAPPER',
@@ -874,11 +1003,11 @@ export function auditConfiguration(rawInput: string): AuditResult {
         owaspTags: ['ASI05', 'MCP-2026'],
         affectedComponent: tool.name,
         jsonPath: `${tool.jsonPath}.command`,
-        evidence: `Shell interpreter invoked directly: "${fullCmd}"`,
+        evidence: `Shell interpreter or pipe-to-shell invoked directly: "${fullCmd}"`,
         attackScenario:
           `Invoking "${tool.command}" spawns an unrestricted OS command interpreter. Any unsanitized argument, filename, or LLM-generated parameter can break out via shell metacharacters (;, |, &&, $()) leading to arbitrary Remote Code Execution.`,
         remediationSummary:
-          'Invoke the target MCP binary directly without sh/cmd/PowerShell wrappers, enforce parameterized argv arrays, and run inside an isolated container/sandbox.',
+          'Invoke the target MCP binary directly without sh/cmd/PowerShell wrappers or curl-pipe-shell scripts, enforce parameterized argv arrays, and run inside an isolated sandbox.',
         hardenedSnippet: {
           [tool.name]: {
             command: 'npx',
@@ -889,33 +1018,59 @@ export function auditConfiguration(rawInput: string): AuditResult {
     }
   }
 
-  // Unencrypted http:// remote endpoints & deprecated Dynamic Client Registration
+  // Unencrypted http:// or ws:// remote endpoints, SSRF metadata endpoints & deprecated DCR
   const seenUrlPaths = new Set<string>();
   collectKeyValues(doc, '', (key, value, jsonPath) => {
-    if (typeof value === 'string' && /^http:\/\//i.test(value.trim()) && !seenUrlPaths.has(jsonPath)) {
-      seenUrlPaths.add(jsonPath);
-      const isLoopback = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(value.trim());
-      findings.push({
-        id: nextId('SG-HTTP'),
-        ruleId: 'SG-ASI05-CLEARTEXT-HTTP',
-        title: isLoopback
-          ? 'Unencrypted Local HTTP MCP Endpoint'
-          : 'Unencrypted Remote HTTP SSE/Streamable Endpoint',
-        severity: isLoopback ? 'medium' : 'high',
-        category: 'Execution & Transport',
-        owaspTags: ['ASI05', 'MCP-2026'],
-        affectedComponent: jsonPath || key,
-        jsonPath,
-        evidence: `Cleartext endpoint configured: ${value}`,
-        attackScenario: isLoopback
-          ? `Local HTTP transport (${value}) lacks TLS and exposes MCP traffic to local process eavesdropping or DNS rebinding attacks if bound beyond loopback.`
-          : `Remote MCP transport (${value}) uses unencrypted HTTP. Attackers on the network path can intercept OAuth bearer tokens, tool arguments, and sensitive enterprise context, or tamper with tool responses in transit.`,
-        remediationSummary:
-          'Upgrade all remote MCP/SSE/webhook endpoints to TLS 1.3 (https://) with strict certificate validation and Origin header verification.',
-        hardenedSnippet: {
-          [key]: value.replace(/^http:\/\//i, 'https://'),
-        },
-      });
+    if (typeof value === 'string') {
+      const trimmedVal = value.trim();
+      if (METADATA_SSRF_RE.test(trimmedVal) && !seenUrlPaths.has(`${jsonPath}:ssrf`)) {
+        seenUrlPaths.add(`${jsonPath}:ssrf`);
+        findings.push({
+          id: nextId('SG-SSRF'),
+          ruleId: 'SG-A10-CLOUD-METADATA-SSRF',
+          title: 'Cloud Instance Metadata SSRF Target Configured',
+          severity: 'critical',
+          category: 'Execution & Transport',
+          owaspTags: ['ASI05', 'OWASP-A10'],
+          affectedComponent: jsonPath || key,
+          jsonPath,
+          evidence: `Cloud metadata IP/hostname detected: ${trimmedVal}`,
+          attackScenario:
+            'Pointing an MCP server or tool endpoint at cloud metadata services (169.254.169.254 / metadata.google.internal) enables Server-Side Request Forgery (SSRF) to harvest IAM role tokens and instance credentials.',
+          remediationSummary:
+            'Remove cloud metadata addresses from tool endpoints and enforce egress allowlists blocking link-local (169.254.0.0/16) and RFC1918 ranges.',
+          hardenedSnippet: {
+            [key]: 'https://mcp.corp.example.com/v1/stream',
+          },
+        });
+      }
+
+      if (/^(http|ws):\/\//i.test(trimmedVal) && !seenUrlPaths.has(jsonPath)) {
+        seenUrlPaths.add(jsonPath);
+        const isLoopback = /^(http|ws):\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(trimmedVal);
+        const isWs = /^ws:\/\//i.test(trimmedVal);
+        findings.push({
+          id: nextId('SG-HTTP'),
+          ruleId: 'SG-ASI05-CLEARTEXT-HTTP',
+          title: isLoopback
+            ? `Unencrypted Local ${isWs ? 'WebSocket' : 'HTTP'} MCP Endpoint`
+            : `Unencrypted Remote ${isWs ? 'WebSocket (ws://)' : 'HTTP'} SSE/Streamable Endpoint`,
+          severity: isLoopback ? 'medium' : 'high',
+          category: 'Execution & Transport',
+          owaspTags: ['ASI05', 'MCP-2026'],
+          affectedComponent: jsonPath || key,
+          jsonPath,
+          evidence: `Cleartext endpoint configured: ${trimmedVal}`,
+          attackScenario: isLoopback
+            ? `Local ${isWs ? 'ws://' : 'http://'} transport (${trimmedVal}) lacks TLS and exposes MCP traffic to local process eavesdropping or DNS rebinding attacks if bound beyond loopback.`
+            : `Remote MCP transport (${trimmedVal}) uses unencrypted ${isWs ? 'WebSocket' : 'HTTP'}. Attackers on the network path can intercept OAuth bearer tokens, tool arguments, and sensitive enterprise context, or tamper with tool responses in transit.`,
+          remediationSummary:
+            'Upgrade all remote MCP/SSE/WebSocket/webhook endpoints to TLS 1.3 (https:// or wss://) with strict certificate validation and Origin header verification.',
+          hardenedSnippet: {
+            [key]: trimmedVal.replace(/^http:\/\//i, 'https://').replace(/^ws:\/\//i, 'wss://'),
+          },
+        });
+      }
     }
 
     if (
@@ -956,7 +1111,10 @@ export function auditConfiguration(rawInput: string): AuditResult {
 
     const inSensitiveContainer = /(^|\.)(env|headers|auth|credentials|secrets)\./i.test(jsonPath);
     const keyLooksSecret = SECRET_KEY_RE.test(key);
-    const valueLooksSecret = SECRET_VALUE_RE.test(trimmed);
+    const valueLooksSecret =
+      SECRET_VALUE_RE.test(trimmed) ||
+      PRIVATE_KEY_RE.test(trimmed) ||
+      (URL_CREDENTIALS_RE.test(trimmed) && !/\$\{[^}]+\}/.test(trimmed));
 
     if ((valueLooksSecret || (inSensitiveContainer && keyLooksSecret && trimmed.length >= 8)) && !seenSecretPaths.has(jsonPath)) {
       seenSecretPaths.add(jsonPath);

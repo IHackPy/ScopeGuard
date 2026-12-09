@@ -305,7 +305,8 @@ export const BlastRadiusGraph: React.FC<BlastRadiusGraphProps> = ({
                 }
                 onMouseEnter={() => setHoveredId(node.id)}
                 onMouseLeave={() => setHoveredId(null)}
-                style={{ cursor: 'pointer', opacity: dimmed ? 0.35 : 1 }}
+                opacity={dimmed ? 0.35 : 1}
+                className="cursor-pointer"
               >
                 <rect
                   width={nodeW}

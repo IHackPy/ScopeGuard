@@ -29,6 +29,7 @@ export function App() {
   const [rawInput, setRawInput] = useState<string>(CONFIG_PRESETS[0].content);
   const [activePresetId, setActivePresetId] = useState<string | null>(CONFIG_PRESETS[0].id);
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [severityFilter, setSeverityFilter] = useState<Severity | 'all'>('all');
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [nodeFindingFilter, setNodeFindingFilter] = useState<string[]>([]);
@@ -44,6 +45,7 @@ export function App() {
     setRawInput(preset.content);
     setActivePresetId(preset.id);
     setUploadedFileName(null);
+    setUploadError(null);
     setSeverityFilter('all');
     setSelectedNodeId(null);
     setNodeFindingFilter([]);
@@ -52,21 +54,32 @@ export function App() {
   const handleEditorChange = (nextVal: string) => {
     setRawInput(nextVal);
     setActivePresetId(null);
+    setUploadError(null);
     setSelectedNodeId(null);
     setNodeFindingFilter([]);
   };
 
   const handleFileUpload = (file: File) => {
+    const MAX_FILE_BYTES = 512 * 1024;
+    if (file.size > MAX_FILE_BYTES) {
+      setUploadError(`File "${file.name}" exceeds the 512 KB client-side analysis limit.`);
+      return;
+    }
+    const safeName = file.name.replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, '_').slice(0, 120);
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         setRawInput(reader.result);
         setActivePresetId(null);
-        setUploadedFileName(file.name);
+        setUploadedFileName(safeName);
+        setUploadError(null);
         setSeverityFilter('all');
         setSelectedNodeId(null);
         setNodeFindingFilter([]);
       }
+    };
+    reader.onerror = () => {
+      setUploadError('Unable to read the selected file locally.');
     };
     reader.readAsText(file);
   };
@@ -266,10 +279,10 @@ export function App() {
               </div>
             </div>
 
-            {!auditResult.valid && auditResult.parseError && (
+            {(uploadError || (!auditResult.valid && auditResult.parseError)) && (
               <div className="mb-2.5 flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-                <span>{auditResult.parseError}</span>
+                <span>{uploadError ?? auditResult.parseError}</span>
               </div>
             )}
 
@@ -374,8 +387,25 @@ export function App() {
               ScopeGuard by CyberFeed — 100% Client-Side Privacy
             </span>
           </div>
-          <div className="text-[11px] text-slate-500">
-            Zero telemetry • Zero backend • Deterministic static evaluation in browser memory
+          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+            <span>Zero telemetry • Zero backend • Deterministic static evaluation in browser memory</span>
+            <span className="text-slate-700">|</span>
+            <a
+              href="https://github.com/IHackPy/ScopeGuard"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-cyan-400/90 underline-offset-2 hover:text-cyan-300 hover:underline"
+            >
+              GitHub
+            </a>
+            <a
+              href="https://github.com/IHackPy/CyberFeed"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-cyan-400/90 underline-offset-2 hover:text-cyan-300 hover:underline"
+            >
+              CyberFeed
+            </a>
           </div>
         </div>
       </footer>
