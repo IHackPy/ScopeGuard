@@ -2,7 +2,7 @@
 
 **Zero-Trust AI Agent & MCP Permission Auditor — 100% Client-Side & Air-Gap Safe**
 
-🌐 **Live Web App:** [https://ihackpy.github.io/ScopeGuard/](https://ihackpy.github.io/ScopeGuard/)
+🌐 **Live Web App:** [https://ihackpy.github.io/ScopeGuard/](https://ihackpy.github.io/ScopeGuard/) · 📜 **License:** [Apache-2.0](LICENSE)
 
 ScopeGuard is a deterministic, zero-backend static security analysis tool for **Model Context Protocol (`mcp.json`) configurations**, **AI Agent manifests**, and **OpenAPI tool specifications**. It enables security engineers, platform developers, and GRC teams to visualize an agent's blast radius, detect toxic tool combinations and excessive permissions, and generate least-privilege remediations—without sensitive enterprise configs or tokens ever leaving the browser.
 
@@ -94,5 +94,9 @@ npm run preview
 Pushes to `main` automatically trigger [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml), building `./dist` and deploying the static bundle to GitHub Pages at **$0 hosting cost**.
 
 ---
+
+## 📄 License
+
+ScopeGuard is open-source software licensed under the **[Apache License, Version 2.0](LICENSE)** (see [`NOTICE`](NOTICE)).
 
 Built as part of the **[CyberFeed](https://ihackpy.github.io/CyberFeed/)** open security initiative.

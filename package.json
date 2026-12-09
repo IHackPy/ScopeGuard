@@ -2,6 +2,7 @@
   "name": "scopeguard",
   "private": true,
   "version": "1.0.0",
+  "license": "Apache-2.0",
   "description": "ScopeGuard by CyberFeed — 100% client-side Zero-Trust AI Agent & MCP Permission Auditor",
   "type": "module",
   "scripts": {
