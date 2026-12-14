@@ -121,14 +121,14 @@ export const VisualDiagramMapper: React.FC<VisualDiagramMapperProps> = ({
   };
 
   return (
-    <div className="rounded-xl border border-slate-800/90 bg-slate-900/80 p-3.5 shadow-lg shadow-black/20">
+    <div className="rounded-xl border border-white/[0.08] bg-[#111114] p-3.5">
       <div className="mb-2.5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <ImageIcon className="h-4 w-4 text-violet-400" />
-          <span className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+          <ImageIcon className="h-4 w-4 text-teal-400" />
+          <span className="text-xs font-semibold uppercase tracking-wider text-zinc-200">
             Uploaded Diagram Image
           </span>
-          <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-violet-300">
+          <span className="rounded bg-zinc-800 px-2 py-0.5 font-mono text-[11px] text-teal-300">
             {fileName}
           </span>
         </div>
@@ -136,14 +136,14 @@ export const VisualDiagramMapper: React.FC<VisualDiagramMapperProps> = ({
           type="button"
           onClick={onDismissImage}
           title="Close image preview"
-          className="rounded-md border border-slate-700 bg-slate-800 p-1 text-slate-400 hover:text-slate-200"
+          className="rounded-md border border-white/[0.08] bg-zinc-900 p-1 text-zinc-400 hover:text-zinc-200"
         >
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
 
       {/* Image Preview */}
-      <div className="overflow-hidden rounded-lg border border-slate-800 bg-slate-950/90 p-2">
+      <div className="overflow-hidden rounded-lg border border-white/[0.06] bg-[#060608] p-2">
         <img
           src={imageUrl}
           alt={`Uploaded architecture diagram ${fileName}`}
@@ -152,28 +152,28 @@ export const VisualDiagramMapper: React.FC<VisualDiagramMapperProps> = ({
       </div>
 
       {autoExtracted ? (
-        <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
-          <Sparkles className="h-4 w-4 shrink-0 text-emerald-400" />
+        <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-teal-500/30 bg-teal-500/10 px-3 py-2 text-xs text-teal-200">
+          <Sparkles className="h-4 w-4 shrink-0 text-teal-400" />
           <span>
-            Auto-extracted architecture components &amp; flows from <strong>{sourceLabel}</strong> into the MAESTRO + STRIDE analyzer below.
+            Auto-extracted architecture components &amp; flows from <strong>{sourceLabel}</strong> into the MAESTRO + STRIDE analyzer.
           </span>
         </div>
       ) : (
-        <div className="mt-3 space-y-2.5 rounded-lg border border-violet-500/30 bg-slate-950/70 p-3">
+        <div className="mt-3 space-y-2.5 rounded-lg border border-white/[0.07] bg-[#0a0a0d] p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-violet-300">
-              1-Click Visual Diagram Mapper (Air-Gap Safe)
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-teal-300">
+              1-Click Visual Diagram Mapper
             </span>
             <button
               type="button"
               onClick={() => rebuildMermaid(selectedIds, flows)}
-              className="rounded border border-violet-500/50 bg-violet-500/15 px-2.5 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25"
+              className="rounded border border-teal-500/40 bg-teal-500/15 px-2.5 py-1 text-[11px] font-semibold text-teal-200 hover:bg-teal-500/25"
             >
-              Sync Selected Components to Audit
+              Sync to Audit
             </button>
           </div>
-          <p className="text-[11px] text-slate-400">
-            Plain raster images have no embedded graph metadata. Click the components visible in your screenshot to generate a live MAESTRO + STRIDE threat model:
+          <p className="text-[11px] text-zinc-400">
+            Click components present in your diagram to run a live MAESTRO + STRIDE review:
           </p>
 
           {/* Component Chips */}
@@ -187,8 +187,8 @@ export const VisualDiagramMapper: React.FC<VisualDiagramMapperProps> = ({
                   onClick={() => toggleNode(comp.id)}
                   className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-all ${
                     active
-                      ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-200'
-                      : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                      ? 'border-teal-500/50 bg-teal-500/15 text-teal-200'
+                      : 'border-white/[0.07] bg-zinc-900 text-zinc-400 hover:border-white/[0.15] hover:text-zinc-200'
                   }`}
                 >
                   {active ? '✓ ' : '+ '}
@@ -199,12 +199,12 @@ export const VisualDiagramMapper: React.FC<VisualDiagramMapperProps> = ({
           </div>
 
           {/* Add Flow Row */}
-          <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-800/80 pt-2">
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-2">
             <select
               aria-label="Source component"
               value={fromNode}
               onChange={(e) => setFromNode(e.target.value)}
-              className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+              className="rounded border border-white/[0.1] bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200"
             >
               {COMPONENT_PALETTE.map((c) => (
                 <option key={c.id} value={c.id}>

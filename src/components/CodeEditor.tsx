@@ -195,20 +195,20 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   return (
     <div
-      className={`relative flex h-full w-full overflow-hidden rounded-lg border bg-slate-950/95 font-mono text-[12.5px] leading-[1.55] transition-colors ${
+      className={`relative flex h-full w-full overflow-hidden rounded-lg border bg-[#060608] font-mono text-[12.5px] leading-[1.58] transition-colors ${
         hasError
-          ? 'border-rose-500/70 ring-1 ring-rose-500/30'
-          : 'border-slate-800 focus-within:border-cyan-500/60 focus-within:ring-1 focus-within:ring-cyan-500/20'
+          ? 'border-rose-500/60 ring-1 ring-rose-500/20'
+          : 'border-white/[0.08] focus-within:border-teal-500/50 focus-within:ring-1 focus-within:ring-teal-500/15'
       }`}
     >
       {/* Line numbers gutter */}
       <div
         ref={gutterRef}
         aria-hidden="true"
-        className="select-none overflow-hidden border-r border-slate-800/80 bg-slate-900/50 px-2.5 py-3 text-right text-[11px] leading-[1.55] text-slate-600"
+        className="select-none overflow-hidden border-r border-white/[0.06] bg-zinc-950/80 px-3 py-3 text-right text-[11px] leading-[1.58] text-zinc-600"
       >
         {lines.map((_, idx) => (
-          <div key={idx} className="h-[19.375px]">
+          <div key={idx} className="h-[19.75px]">
             {idx + 1}
           </div>
         ))}
@@ -219,7 +219,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         <pre
           ref={preRef}
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 m-0 overflow-hidden whitespace-pre p-3 font-mono text-[12.5px] leading-[1.55] text-slate-200"
+          className="pointer-events-none absolute inset-0 m-0 overflow-hidden whitespace-pre p-3 font-mono text-[12.5px] leading-[1.58] text-zinc-300"
         >
           {tokenizedLines.map((tokens, lineIdx) => (
             <React.Fragment key={lineIdx}>
@@ -245,7 +245,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           autoCorrect="off"
           aria-label="MCP or AI Agent configuration JSON/YAML editor"
           placeholder="Paste mcp.json, AI Agent manifest (JSON/YAML), or OpenAPI spec here..."
-          className="relative z-10 h-full w-full resize-none overflow-auto whitespace-pre bg-transparent p-3 font-mono text-[12.5px] leading-[1.55] text-transparent caret-cyan-400 outline-none selection:bg-cyan-500/30"
+          className="relative z-10 h-full w-full resize-none overflow-auto whitespace-pre bg-transparent p-3 font-mono text-[12.5px] leading-[1.58] text-transparent caret-teal-400 outline-none selection:bg-teal-500/25"
         />
       </div>
     </div>

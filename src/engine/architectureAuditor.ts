@@ -74,6 +74,7 @@ export interface ArchFinding {
   owaspTags: string[];
   affectedTarget: string;
   evidence: string;
+  developerContext?: string;
   attackScenario: string;
   remediationSummary: string;
   referenceSnippet: string;
@@ -860,23 +861,24 @@ export function auditArchitecture(rawInput: string): ArchAuditResult {
     });
   }
 
-  // Enterprise ALB TLS termination -> plaintext container port (e.g., 8080) without service mesh mTLS
-  if (/\b(tls\s+ingress|alb|load\s*balancer)\b/i.test(trimmed) && /\b(port\s*8080|:8080|http\s+pod|cleartext\s+vpc)\b/i.test(trimmed) && !hasServiceMeshMtls) {
+  // Ingress / Load Balancer TLS termination -> plaintext internal app port without service-mesh mTLS
+  if (/\b(tls\s+ingress|alb|nlb|load\s*balancer|ingress)\b/i.test(trimmed) && /\b(port\s*\d{2,5}|:\d{2,5}|http\s+pod|cleartext\s+vpc)\b/i.test(trimmed) && !hasServiceMeshMtls) {
     findings.push({
       id: nextId('MAESTRO-L4'),
       ruleId: 'ARCH-MAESTRO-L4-ALB-INTERNAL-HTTP',
-      title: 'TLS Terminates at Load Balancer Leaving Internal App Hop (Port 8080) Unencrypted',
+      title: 'Ingress TLS Termination Without Pod/Service mTLS',
       severity: 'medium',
       maestroLayer: 'L4',
       maestroLayerName: MAESTRO_LAYER_META.L4.name,
       strideTags: ['T', 'I'],
       owaspTags: ['OWASP-A02', 'ASI05'],
-      affectedTarget: 'ALB -> EKS Pod (:8080)',
-      evidence: 'Load balancer handles TLS ingress while downstream EKS application traffic enters on plaintext port 8080 without service-mesh mTLS.',
+      affectedTarget: 'Ingress / LB -> App Runtime',
+      evidence: 'TLS terminates at the edge load balancer/ingress, while downstream cluster traffic targets a plaintext app port without documented service-mesh mTLS.',
+      developerContext: 'Verify if HTTPS target groups or Istio/Linkerd strict mTLS + NetworkPolicies are enabled outside this diagram.',
       attackScenario:
-        'Any compromised pod or lateral-movement foothold inside the VPC/cluster can sniff bearer tokens, x-ssl-cert headers, employee bios, or Salesforce payloads between the ALB and port 8080.',
+        'A compromised pod or lateral-movement foothold inside the VPC/cluster can sniff bearer tokens, proxy headers, or sensitive tool payloads between the ingress and application container.',
       remediationSummary:
-        'Enable end-to-end TLS to the pod (HTTPS target group) or enforce Kubernetes service-mesh mTLS (Istio/Linkerd) plus strict NetworkPolicies restricting port 8080 ingress solely to the ALB/Gateway.',
+        'Enable end-to-end TLS to the container or enforce service-mesh strict mTLS plus NetworkPolicies restricting app-port ingress solely to the gateway/LB.',
       referenceSnippet: `kind: PeerAuthentication\nspec:\n  mtls:\n    mode: STRICT`,
     });
   }
@@ -888,37 +890,39 @@ export function auditArchitecture(rawInput: string): ArchAuditResult {
     findings.push({
       id: nextId('MAESTRO-L5'),
       ruleId: 'ARCH-STRIDE-NO-OBSERVABILITY',
-      title: 'Repudiation Gap: No Audit Log, SIEM, or Agent Trace Sink',
+      title: 'Repudiation Gap: No Audit Log, SIEM, or Trace Sink',
       severity: 'high',
       maestroLayer: 'L5',
       maestroLayerName: MAESTRO_LAYER_META.L5.name,
       strideTags: ['R'],
       owaspTags: ['ASI10', 'OWASP-A09'],
-      affectedTarget: 'Architecture Governance',
+      affectedTarget: 'Observability Plane',
       evidence: 'No SIEM, OpenTelemetry collector, or immutable audit-log sink is modeled in the architecture.',
+      developerContext: 'Confirm if cluster-level CloudTrail/OTel log shipping exists outside the app diagram.',
       attackScenario:
-        'When an agent executes an unauthorized tool call or leaks sensitive data via RAG, security teams have no forensic trace linking user identity, prompt context, and tool invocation (Repudiation).',
+        'Without correlated traces linking caller identity, prompt/tool arguments, and responses, teams cannot investigate unauthorized tool calls (Repudiation).',
       remediationSummary:
-        'Emit structured, tamper-evident OpenTelemetry traces (user sub, prompt hash, tool name, parameters, policy decision) to a centralized SIEM/Audit Store.',
+        'Emit structured, tamper-evident traces (caller identity, tool name, arguments, policy decision) to a centralized SIEM or append-only audit store.',
       referenceSnippet: `Agent -->|Signed Audit Events| SIEM["SIEM / OpenTelemetry Audit Store"]`,
     });
-  } else if (!hasExternalSiem && /\b(audit[-_ ]?rows?|postgres|postgresql|audit[-_ ]?filter)\b/i.test(trimmed)) {
+  } else if (!hasExternalSiem && /\b(audit[-_ ]?rows?|postgres|postgresql|mysql|mongodb|audit[-_ ]?filter)\b/i.test(trimmed)) {
     findings.push({
       id: nextId('MAESTRO-L5'),
       ruleId: 'ARCH-MAESTRO-L5-LOCAL-AUDIT-ONLY',
-      title: 'Audit Logs Stored Only in Application Database Without Immutable SIEM Sink',
+      title: 'Audit Logs Persisted Locally Without External Immutable SIEM',
       severity: 'low',
       maestroLayer: 'L5',
       maestroLayerName: MAESTRO_LAYER_META.L5.name,
       strideTags: ['R'],
       owaspTags: ['OWASP-A09', 'ASI10'],
-      affectedTarget: 'Audit Filter -> PostgreSQL',
-      evidence: 'Audit rows are persisted to the application PostgreSQL database without forwarding to an append-only SIEM/CloudTrail store.',
+      affectedTarget: 'Audit Filter -> Operational DB',
+      evidence: 'Audit records are written to an operational database without an external append-only SIEM/log sink shown.',
+      developerContext: 'If log shippers (FluentBit/OTel) forward DB or stdout audit logs to a central SIEM, document that sink explicitly.',
       attackScenario:
-        'If the application DB credentials are compromised, an attacker can alter or delete local audit rows to hide unauthorized MCP tool queries.',
+        'If application database credentials are compromised, an attacker can alter or purge local audit rows to hide unauthorized MCP queries.',
       remediationSummary:
-        'Stream audit events asynchronously to an immutable external SIEM (Splunk/Datadog/S3 Object Lock) in addition to the operational audit table.',
-      referenceSnippet: `AuditFilter -->|Async OTel/JSON| SIEM["Immutable SIEM / S3 Object Lock"]`,
+        'Forward audit events asynchronously to an immutable external SIEM or WORM object store in addition to the operational table.',
+      referenceSnippet: `AuditFilter -->|Async OTel/JSON| SIEM["Immutable SIEM / Object Lock"]`,
     });
   }
 
@@ -936,96 +940,101 @@ export function auditArchitecture(rawInput: string): ArchAuditResult {
       strideTags: ['E', 'S'],
       owaspTags: ['ASI03', 'LLM03'],
       affectedTarget: sinkNodes.map((s) => s.label).join(', '),
-      evidence: `Agent accesses privileged sinks [${sinkNodes.map((s) => s.label).join(', ')}] directly without an independent Policy Engine.`,
+      evidence: `Component(s) access downstream sinks [${sinkNodes.map((s) => s.label).join(', ')}] without an explicit out-of-band Policy Engine.`,
+      developerContext: 'Verify if per-endpoint authorization annotations or external policy checks are enforced in code.',
       attackScenario:
-        'Authorization checks enforced solely inside LLM system prompts can be jailbroken. Without an external Policy Enforcement Point (OPA/Cedar), any prompt injection escalates to full tool privileges.',
+        'Authorization relying on prompt instructions or coarse network trust can be bypassed via prompt injection, escalating access across downstream tools and data stores.',
       remediationSummary:
-        'Enforce deterministic, out-of-band authorization using OPA or Cedar between the Agent Orchestrator and every MCP server or database.',
+        'Enforce deterministic, out-of-band authorization (OPA, Cedar, or per-tool RBAC middleware) before every downstream tool or database call.',
       referenceSnippet: `Agent -->|Tool Request + User JWT| PolicyEngine["OPA / Cedar Policy Gate"] -->|Least-Privilege Scope| Sink`,
     });
   }
 
-  // Header-based client cert bypass skipping OAuth/JWT token verification
-  if (/\b(x-ssl-cert|x-forwarded-client-cert|skip\s+token\s+checks?|bypass\s+token)\b/i.test(trimmed)) {
+  // Header-based client cert / proxy trust skipping token verification
+  if (/\b(x-ssl-cert|x-forwarded-client-cert|x-client-cert|skip\s+token\s+checks?|bypass\s+token)\b/i.test(trimmed)) {
     findings.push({
       id: nextId('MAESTRO-L6'),
       ruleId: 'ARCH-MAESTRO-L6-CERT-HEADER-BYPASS',
-      title: 'Client-Cert Header (x-ssl-cert) Bypasses Token Verification',
+      title: 'Trusted Proxy Cert Header Bypasses Token Verification',
       severity: 'critical',
       maestroLayer: 'L6',
       maestroLayerName: MAESTRO_LAYER_META.L6.name,
       strideTags: ['S', 'E'],
       owaspTags: ['ASI03', 'OWASP-A01'],
-      affectedTarget: 'Auth Filter (x-ssl-cert)',
-      evidence: 'Auth filter trusts `x-ssl-cert` header and skips OAuth/JWT bearer token checks.',
+      affectedTarget: 'Auth Filter / Proxy Cert Header',
+      evidence: 'Authentication flow trusts an HTTP client-cert header (`x-ssl-cert` / `x-forwarded-client-cert`) and skips bearer-token checks.',
+      developerContext: 'Verify edge header-stripping and Kubernetes NetworkPolicies; if internal pods can hit the app port directly, header spoofing bypasses auth.',
       attackScenario:
-        'If an upstream proxy fails to strip spoofed `x-ssl-cert` headers, or any compromised pod in the VPC reaches the app port directly, an attacker can forge the header to completely bypass Cognito authentication and inherit full MCP tool access.',
+        'If an upstream proxy fails to strip spoofed cert headers or any compromised workload in the VPC reaches the app port directly, attackers bypass IdP authentication and inherit full tool access.',
       remediationSummary:
-        'Never skip JWT/user-context verification based solely on an HTTP header. Require true pod-level mTLS, strip `x-ssl-cert` at the edge, enforce K8s NetworkPolicies blocking non-gateway pods, and still validate caller scopes.',
-      referenceSnippet: `auth_filter:\n  requireTrueMtlsPeer: true\n  stripUntrustedHeadersAtEdge: ["x-ssl-cert"]\n  enforceJwtScopesEvenWithCert: true`,
+        'Do not skip token/scope validation based solely on an HTTP header. Require true pod-level mTLS, strip proxy headers at the edge, enforce NetworkPolicies, and validate caller scopes.',
+      referenceSnippet: `auth_filter:\n  requireTrueMtlsPeer: true\n  stripUntrustedHeadersAtEdge: ["x-ssl-cert", "x-forwarded-client-cert"]\n  enforceJwtScopesEvenWithCert: true`,
     });
   }
 
-  // Coarse client_id-only check without per-tool RBAC / scope authorization
-  if (/\b(client_id\s+registered|registered\s+app\s+clients?|cognito)\b/i.test(trimmed) && !hasPolicyEngine) {
+  // Coarse client_id-only AuthN without per-tool / per-user RBAC
+  if (/\b(client_id\s+registered|registered\s+app\s+clients?|cognito|okta|auth0|entra)\b/i.test(trimmed) && !hasPolicyEngine) {
     findings.push({
       id: nextId('MAESTRO-L6'),
       ruleId: 'ARCH-MAESTRO-L6-COARSE-AUTHZ',
-      title: 'Coarse-Grained Client-ID AuthN Without Per-Tool Scope Authorization',
+      title: 'Client-Level AuthN Without Per-Tool Scope Authorization',
       severity: 'high',
       maestroLayer: 'L6',
       maestroLayerName: MAESTRO_LAYER_META.L6.name,
       strideTags: ['E', 'I'],
       owaspTags: ['ASI03', 'LLM03'],
-      affectedTarget: 'Cognito Auth Filter -> @McpTool Methods',
-      evidence: 'Authorization checks only whether `client_id` is registered, granting every registered client equal access to all MCP tools.',
+      affectedTarget: 'IdP Auth Filter -> MCP Tools',
+      evidence: 'Diagram verifies client registration/token signature via IdP, without showing per-tool OAuth scopes or user-delegated RBAC.',
+      developerContext: 'Confirm whether downstream services or Spring/FastAPI method annotations enforce tool-level scopes beyond client_id.',
       attackScenario:
-        'Any registered agent client (`ibot` or future client) can invoke sensitive employee bio, client entitlement, and Salesforce CRM tools even if it only needs Service Request routing.',
+        'Any registered client application gains uniform access to all exposed MCP tools and downstream SaaS/DB records regardless of caller least privilege.',
       remediationSummary:
-        'Enforce per-`@McpTool` OAuth scope / Cognito group claims (e.g., `mcp:employees.read`, `mcp:salesforce.read`) plus user-delegated `sub` entitlement checks.',
-      referenceSnippet: `@PreAuthorize("hasAuthority('SCOPE_mcp:employees.read')")\n@McpTool(name = "employee_search")`,
+        'Enforce granular per-tool OAuth scopes (e.g., `SCOPE_mcp:tool.read`) and user-level entitlement checks on every tool invocation.',
+      referenceSnippet: `tool_authz:\n  requireScopePerTool: true\n  userDelegatedClaims: ["sub", "groups"]`,
     });
   }
 
-  // Stale auth caches & shared cached SaaS OAuth token
-  if (/\b(cached\s+daily|daily\s+at\s+02:00|fetched\s+on\s+first\s+use|oauth\s+token\s+cached|reloaded\s+when\s+it\s+expires)\b/i.test(trimmed)) {
+  // Long-lived auth caches & shared cached SaaS OAuth token
+  if (/\b(cached\s+daily|daily\s+at\s+\d{1,2}:\d{2}|fetched\s+on\s+first\s+use|oauth\s+token\s+cached|reloaded\s+when\s+it\s+expires)\b/i.test(trimmed)) {
     findings.push({
       id: nextId('MAESTRO-L6'),
       ruleId: 'ARCH-MAESTRO-L6-STALE-TOKEN-CACHE',
-      title: 'Long-Lived Auth Cache / Shared Cached Downstream SaaS Token',
+      title: 'Long-Lived Auth Cache & Shared Downstream SaaS Token',
       severity: 'medium',
       maestroLayer: 'L6',
       maestroLayerName: MAESTRO_LAYER_META.L6.name,
       strideTags: ['S', 'I'],
       owaspTags: ['ASI03', 'OWASP-A07'],
-      affectedTarget: 'Cognito JWKS / App Clients / Salesforce OAuth Cache',
-      evidence: 'Client allowlist is cached for 24h (`daily at 02:00`), JWKS fetched once, and downstream Salesforce uses a single shared cached OAuth token.',
+      affectedTarget: 'JWKS / Client Allowlist / SaaS Token Cache',
+      evidence: 'Diagram indicates 24h client allowlist caching, single-fetch JWKS, or a shared cached downstream OAuth token.',
+      developerContext: 'Ensure cache invalidation on unknown `kid` and evaluate whether shared downstream SaaS tokens satisfy row-level access rules.',
       attackScenario:
-        'Revoked Cognito app clients retain access for up to 24 hours; key rotations can fail or trust stale JWKS; and a shared Salesforce token prevents per-user CRM row-level access control.',
+        'Revoked app clients remain authorized until the next daily refresh, key rotations risk validation failures, and a shared SaaS token prevents user-scoped row-level authorization.',
       remediationSummary:
-        'Use short-TTL (5–15 min) JWKS/client caches with cache-miss kid refresh, and migrate downstream SaaS calls to user-delegated OAuth OBO where supported.',
-      referenceSnippet: `auth_cache:\n  cognitoClientsTtlMinutes: 5\n  jwksRefreshOnUnknownKid: true\n  downstreamAuth: "oauth2_obo_preferred"`,
+        'Reduce client/JWKS cache TTLs (5–15 min) with unknown-`kid` refresh, and prefer OAuth On-Behalf-Of (OBO) delegation for downstream SaaS calls.',
+      referenceSnippet: `auth_cache:\n  clientAllowlistTtlMinutes: 5\n  jwksRefreshOnUnknownKid: true\n  downstreamAuth: "oauth2_obo_preferred"`,
     });
   }
 
   // Verbose error leakage on MCP tool / 500 responses
-  if (/\b(iserror\s+result\s+with\s+the\s+message|unexpected\s+error\s+in\s+the\s+auth\s+filter|salesforce\s+failure)\b/i.test(trimmed)) {
+  if (/\b(iserror\s+result\s+with\s+the\s+message|unexpected\s+error\s+in\s+the\s+auth\s+filter|stack\s*trace|downstream\s+failure)\b/i.test(trimmed)) {
     findings.push({
       id: nextId('MAESTRO-L1'),
       ruleId: 'ARCH-MAESTRO-L1-ERROR-LEAK',
-      title: 'Verbose Downstream & Auth-Filter Error Details Exposed to MCP Clients',
+      title: 'Unfiltered Downstream or Auth Error Details in Tool Responses',
       severity: 'low',
       maestroLayer: 'L1',
       maestroLayerName: MAESTRO_LAYER_META.L1.name,
       strideTags: ['I'],
       owaspTags: ['LLM08', 'OWASP-A05'],
-      affectedTarget: 'Result Builder / Auth Filter Error Responses',
-      evidence: 'Tool errors (`Salesforce failure`, `employee not found`) and auth 500 filter messages are returned directly to callers.',
+      affectedTarget: 'MCP Result / Error Handler',
+      evidence: 'Diagram indicates raw downstream or auth-filter error messages are returned directly to MCP clients.',
+      developerContext: 'Check whether error handlers scrub internal hostnames, stack traces, and record-existence hints before serialization.',
       attackScenario:
-        'Attackers or prompt-injected agents probe malformed inputs to enumerate internal stack details, downstream Salesforce error states, or valid employee records.',
+        'Prompt-injected agents or probing clients can trigger malformed queries to enumerate internal backend states, record existence, or auth filter behavior.',
       remediationSummary:
-        'Return opaque correlation IDs and sanitized generic error messages to MCP clients while logging full diagnostic payloads only to the internal audit/SIEM sink.',
-      referenceSnippet: `error_handling:\n  clientMessage: "Internal request error (ref: correlationId)"\n  logFullDetailsTo: "SIEM"`,
+        'Return generic errors with opaque correlation IDs to MCP clients while logging full diagnostic details exclusively to internal observability.',
+      referenceSnippet: `error_handling:\n  clientMessage: "Request failed (ref: correlationId)"\n  logFullDetailsTo: "SIEM"`,
     });
   }
 

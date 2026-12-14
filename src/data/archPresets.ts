@@ -141,35 +141,35 @@ flows:
   },
   {
     id: 'arch-enterprise-aws-eks-mcp',
-    label: 'Arch 4: Enterprise AWS EKS + Cognito MCP Server',
+    label: 'Arch 4: Cloud K8s + OIDC Enterprise MCP',
     badge: 'REVIEW',
     badgeTone: 'warning',
-    description: 'AWS Gateway/WAF/ALB -> EKS (:8080) Spring AI MCP, x-ssl-cert bypass, Cognito JWKS, OpenSearch & Salesforce',
+    description: 'Edge Gateway/WAF/LB -> K8s MCP (:8080), x-ssl-cert bypass, IdP client_id check, Search & SaaS',
     content: `flowchart LR
-  subgraph Public["Public / MCP Clients"]
-    Client["MCP Clients (ibot Streamable HTTP)"]
+  subgraph Public["External MCP Clients"]
+    Client["Agent Client (Streamable HTTP)"]
   end
 
-  subgraph DMZ["AWS Edge & DMZ"]
-    Gateway["EIMAPI Gateway API (HTTPS /integration/mcp)"]
-    ALB["App Load Balancer + AWS WAF (TLS ingress)"]
+  subgraph DMZ["Edge & Load Balancer"]
+    Gateway["API Gateway (HTTPS /mcp)"]
+    ALB["Load Balancer + WAF (TLS ingress)"]
   end
 
-  subgraph AgentPlane["Amazon EKS v2 Private Subnet"]
-    App["EIMAPI Spring AI MCP Server (port 8080, Tools only read data; only write is audit row)"]
+  subgraph AgentPlane["Kubernetes Private Subnet"]
+    App["Enterprise MCP Server (port 8080, Tools only read data; only write is audit row)"]
     Auth["Auth Filter (x-ssl-cert skip token checks, client_id registered cached daily at 02:00, JWKS fetched on first use)"]
-    Audit["WebServiceAuditFilter"]
+    Audit["Audit Filter"]
   end
 
   subgraph DataPlane["Data Layer & External SaaS"]
-    PG["PostgreSQL (employees, SR info, audit rows)"]
-    OS["Amazon OpenSearch (SigV4-signed requests)"]
-    SF["Salesforce Apex REST (OAuth token cached)"]
+    PG["PostgreSQL (records & audit rows)"]
+    OS["Search Index (SigV4-signed requests)"]
+    SF["External SaaS API (OAuth token cached)"]
   end
 
-  subgraph Governance["AWS Regional Services & Secrets"]
-    Cognito["Amazon Cognito (JWKS RS256, app clients)"]
-    Secrets["App Secrets (secret-client: client cert, Cognito, Salesforce creds)"]
+  subgraph Governance["Identity & Secrets"]
+    Cognito["OIDC IdP (Cognito/Okta JWKS)"]
+    Secrets["Secrets Manager (certs & creds)"]
   end
 
   Client -->|HTTPS| Gateway

@@ -11,20 +11,20 @@ interface ArchitectureGraphProps {
 
 const ZONE_ORDER: TrustZone[] = ['public', 'dmz', 'agent-plane', 'data-plane', 'observability'];
 
-const ZONE_META: Record<TrustZone, { title: string; stroke: string; fill: string }> = {
-  public: { title: 'Public / Untrusted', stroke: '#f43f5e', fill: 'rgba(136,19,55,0.12)' },
-  dmz: { title: 'DMZ / Edge', stroke: '#38bdf8', fill: 'rgba(12,74,110,0.12)' },
-  'agent-plane': { title: 'Agent & Model Plane', stroke: '#a855f7', fill: 'rgba(88,28,135,0.12)' },
-  'data-plane': { title: 'Data & Sinks', stroke: '#f97316', fill: 'rgba(124,45,18,0.12)' },
-  observability: { title: 'Policy & SIEM', stroke: '#10b981', fill: 'rgba(6,78,59,0.12)' },
+const ZONE_META: Record<TrustZone, { title: string; stroke: string }> = {
+  public: { title: 'Public / External', stroke: '#f43f5e' },
+  dmz: { title: 'Edge / DMZ', stroke: '#38bdf8' },
+  'agent-plane': { title: 'App & Agent Plane', stroke: '#a1a1aa' },
+  'data-plane': { title: 'Data & SaaS Sinks', stroke: '#fb923c' },
+  observability: { title: 'Identity & Governance', stroke: '#14b8a6' },
 };
 
 const NODE_STROKE: Record<ArchNode['riskLevel'], string> = {
   critical: '#f43f5e',
-  high: '#f97316',
-  medium: '#f59e0b',
+  high: '#fb923c',
+  medium: '#fbbf24',
   low: '#38bdf8',
-  safe: '#10b981',
+  safe: '#14b8a6',
 };
 
 export const ArchitectureGraph: React.FC<ArchitectureGraphProps> = ({
@@ -37,19 +37,19 @@ export const ArchitectureGraph: React.FC<ArchitectureGraphProps> = ({
 
   if (nodes.length === 0) {
     return (
-      <div className="flex h-52 items-center justify-center rounded-xl border border-slate-800 bg-slate-900/50 text-xs text-slate-500">
+      <div className="flex h-60 items-center justify-center rounded-xl border border-white/[0.08] bg-[#111114] text-xs text-zinc-500">
         No architecture nodes or trust zones parsed yet.
       </div>
     );
   }
 
   const activeZones = ZONE_ORDER.filter((z) => nodes.some((n) => n.trustZone === z));
-  const colWidth = 186;
-  const paddingX = 24;
+  const colWidth = 192;
+  const paddingX = 20;
   const width = Math.max(760, activeZones.length * colWidth + paddingX * 2);
   const maxRows = Math.max(...activeZones.map((z) => nodes.filter((n) => n.trustZone === z).length), 1);
-  const rowStep = 74;
-  const height = Math.max(250, maxRows * rowStep + 78);
+  const rowStep = 68;
+  const height = Math.max(320, maxRows * rowStep + 68);
 
   const positions = new Map<string, { x: number; y: number }>();
   const zoneBoxes: Array<{ zone: TrustZone; x: number; y: number; w: number; h: number }> = [];
@@ -73,34 +73,34 @@ export const ArchitectureGraph: React.FC<ArchitectureGraphProps> = ({
     });
   });
 
-  const nodeW = 152;
+  const nodeW = 160;
   const nodeH = 48;
   const focusId = hoveredId ?? selectedNodeId;
 
   return (
-    <div className="rounded-xl border border-slate-800/90 bg-slate-900/70 p-4 shadow-lg shadow-black/20">
+    <div className="rounded-xl border border-white/[0.08] bg-[#111114] p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Network className="h-4 w-4 text-cyan-400" />
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-            Trust-Boundary Data Flow Diagram (DFD)
+          <Network className="h-4 w-4 text-teal-400" />
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-200">
+            Trust-Boundary Data Flow Topology
           </h2>
         </div>
-        <div className="flex items-center gap-3 text-[11px] text-slate-400">
+        <div className="flex items-center gap-3 text-[11px] text-zinc-500">
           <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-rose-500" /> Unguarded Flow
+            <span className="h-1.5 w-1.5 rounded-full bg-rose-500" /> Unguarded
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-amber-400" /> Missing TLS
+            <span className="h-1.5 w-1.5 rounded-full bg-amber-400" /> Unspecified TLS
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-emerald-400" /> Protected
+            <span className="h-1.5 w-1.5 rounded-full bg-teal-400" /> Protected
           </span>
           {selectedNodeId && (
             <button
               type="button"
               onClick={() => onSelectNode(null, [])}
-              className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300 hover:border-cyan-500/50 hover:text-cyan-300"
+              className="rounded border border-white/[0.1] bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-300 hover:text-teal-300"
             >
               Clear Filter
             </button>
@@ -108,26 +108,30 @@ export const ArchitectureGraph: React.FC<ArchitectureGraphProps> = ({
         </div>
       </div>
 
-      <div className="relative overflow-x-auto rounded-lg border border-slate-800/80 bg-slate-950/90">
+      <div className="relative overflow-x-auto rounded-lg border border-white/[0.06] bg-[#060608]">
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          className="h-auto w-full min-w-[660px] select-none"
+          className="h-auto w-full min-w-[680px] select-none"
           role="img"
           aria-label="Trust-boundary data flow diagram showing components across security zones"
         >
           <defs>
+            <pattern id="arch-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+              <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#18181b" strokeWidth="1" />
+            </pattern>
             <marker id="dfd-crit" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#f43f5e" />
             </marker>
             <marker id="dfd-warn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" />
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24" />
             </marker>
             <marker id="dfd-safe" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981" />
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#14b8a6" />
             </marker>
           </defs>
 
-          {/* Trust Zone Containers */}
+          <rect width={width} height={height} fill="url(#arch-grid)" />
+
           {zoneBoxes.map((zb) => {
             const meta = ZONE_META[zb.zone];
             return (
@@ -138,16 +142,17 @@ export const ArchitectureGraph: React.FC<ArchitectureGraphProps> = ({
                   width={zb.w}
                   height={zb.h}
                   rx={10}
-                  fill={meta.fill}
+                  fill="#0c0c0f"
+                  fillOpacity={0.75}
                   stroke={meta.stroke}
-                  strokeOpacity={0.35}
-                  strokeDasharray="5 4"
+                  strokeOpacity={0.28}
+                  strokeDasharray="4 4"
                 />
                 <text
                   x={zb.x + zb.w / 2}
                   y={zb.y + 18}
                   textAnchor="middle"
-                  className="fill-slate-300 text-[10px] font-bold uppercase tracking-wider"
+                  className="fill-zinc-400 text-[10px] font-semibold uppercase tracking-wider"
                 >
                   {meta.title}
                 </text>
@@ -155,7 +160,6 @@ export const ArchitectureGraph: React.FC<ArchitectureGraphProps> = ({
             );
           })}
 
-          {/* Flows */}
           {flows.map((fl) => {
             const p1 = positions.get(fl.from);
             const p2 = positions.get(fl.to);
@@ -169,11 +173,11 @@ export const ArchitectureGraph: React.FC<ArchitectureGraphProps> = ({
 
             const dx = (x2 - x1) * 0.45;
             const d = sameCol
-              ? `M ${x1} ${y1} C ${x1 + 32} ${(y1 + y2) / 2}, ${x2 + 32} ${(y1 + y2) / 2}, ${x2} ${y2}`
+              ? `M ${x1} ${y1} C ${x1 + 36} ${(y1 + y2) / 2}, ${x2 + 36} ${(y1 + y2) / 2}, ${x2} ${y2}`
               : `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
 
             const stroke =
-              fl.status === 'critical' ? '#f43f5e' : fl.status === 'warning' ? '#f59e0b' : '#10b981';
+              fl.status === 'critical' ? '#f43f5e' : fl.status === 'warning' ? '#fbbf24' : '#14b8a6';
             const marker =
               fl.status === 'critical'
                 ? 'url(#dfd-crit)'
@@ -189,7 +193,7 @@ export const ArchitectureGraph: React.FC<ArchitectureGraphProps> = ({
                   d={d}
                   fill="none"
                   stroke={stroke}
-                  strokeWidth={fl.status === 'critical' ? 2.2 : 1.6}
+                  strokeWidth={fl.status === 'critical' ? 2.1 : 1.5}
                   markerEnd={marker}
                   className={fl.status === 'critical' ? 'animate-dash-flow' : ''}
                 />
@@ -200,21 +204,11 @@ export const ArchitectureGraph: React.FC<ArchitectureGraphProps> = ({
             );
           })}
 
-          {/* Nodes */}
           {nodes.map((node) => {
             const pos = positions.get(node.id);
             if (!pos) return null;
             const isSelected = selectedNodeId === node.id;
-            const stroke = isSelected ? '#22d3ee' : NODE_STROKE[node.riskLevel];
-            const fill =
-              node.riskLevel === 'critical'
-                ? '#2a0b16'
-                : node.riskLevel === 'high'
-                  ? '#29150b'
-                  : node.riskLevel === 'safe'
-                    ? '#07221b'
-                    : '#0f172a';
-
+            const stroke = isSelected ? '#14b8a6' : NODE_STROKE[node.riskLevel];
             const dimmed =
               Boolean(focusId) &&
               focusId !== node.id &&
@@ -229,21 +223,22 @@ export const ArchitectureGraph: React.FC<ArchitectureGraphProps> = ({
                 }
                 onMouseEnter={() => setHoveredId(node.id)}
                 onMouseLeave={() => setHoveredId(null)}
-                opacity={dimmed ? 0.35 : 1}
+                opacity={dimmed ? 0.3 : 1}
                 className="cursor-pointer"
               >
                 <rect
                   width={nodeW}
                   height={nodeH}
                   rx={8}
-                  fill={fill}
+                  fill="#141418"
                   stroke={stroke}
-                  strokeWidth={isSelected ? 2.2 : 1.4}
+                  strokeOpacity={isSelected ? 1 : 0.7}
+                  strokeWidth={isSelected ? 2 : 1.25}
                 />
-                <text x={nodeW / 2} y={20} textAnchor="middle" className="fill-slate-100 text-[11px] font-semibold">
-                  {node.label.length > 20 ? `${node.label.slice(0, 19)}…` : node.label}
+                <text x={nodeW / 2} y={20} textAnchor="middle" className="fill-zinc-100 text-[11.5px] font-medium">
+                  {node.label.length > 21 ? `${node.label.slice(0, 20)}…` : node.label}
                 </text>
-                <text x={nodeW / 2} y={36} textAnchor="middle" className="fill-slate-400 text-[9.5px] uppercase">
+                <text x={nodeW / 2} y={36} textAnchor="middle" className="fill-zinc-500 text-[9.5px] uppercase tracking-wide">
                   {node.kind}
                 </text>
               </g>
@@ -251,8 +246,8 @@ export const ArchitectureGraph: React.FC<ArchitectureGraphProps> = ({
           })}
         </svg>
       </div>
-      <p className="mt-2 text-[11px] text-slate-500">
-        Dashed trust boundaries separate security zones. Click any component to filter MAESTRO + STRIDE findings below.
+      <p className="mt-2 text-[11px] text-zinc-500">
+        Click any component to filter findings for that node.
       </p>
     </div>
   );
