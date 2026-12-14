@@ -17,15 +17,19 @@ interface PaletteNode {
 }
 
 const COMPONENT_PALETTE: PaletteNode[] = [
-  { id: 'User', label: 'External User Browser', zone: 'Public' },
+  { id: 'User', label: 'External MCP Client / Agent (ibot)', zone: 'Public' },
   { id: 'Web', label: 'Untrusted Web / Email Source', zone: 'Public' },
-  { id: 'Gateway', label: 'API Gateway + WAF + RateLimit', zone: 'DMZ' },
+  { id: 'Gateway', label: 'API Gateway + AWS WAF + RateLimit', zone: 'DMZ' },
+  { id: 'ALB', label: 'App Load Balancer (TLS Ingress)', zone: 'DMZ' },
   { id: 'Guardrail', label: 'Prompt Guardrail + DLP Redaction', zone: 'AgentPlane' },
-  { id: 'Agent', label: 'AI Orchestrator Agent', zone: 'AgentPlane' },
+  { id: 'Agent', label: 'AI Orchestrator / EKS MCP App (:8080)', zone: 'AgentPlane' },
   { id: 'LLM', label: 'Foundation Model LLM', zone: 'AgentPlane' },
-  { id: 'VectorDB', label: 'Vector DB / RAG Store', zone: 'DataPlane' },
+  { id: 'VectorDB', label: 'Vector DB / Amazon OpenSearch', zone: 'DataPlane' },
   { id: 'MCP', label: 'MCP Tool / Shell Server', zone: 'DataPlane' },
-  { id: 'ProdDB', label: 'Production Database', zone: 'DataPlane' },
+  { id: 'ProdDB', label: 'PostgreSQL / Audit DB', zone: 'DataPlane' },
+  { id: 'SaaS', label: 'External SaaS (Salesforce)', zone: 'DataPlane' },
+  { id: 'Cognito', label: 'Amazon Cognito / OIDC IdP', zone: 'Governance' },
+  { id: 'Secrets', label: 'Secrets Manager / Vault', zone: 'Governance' },
   { id: 'Policy', label: 'OPA Policy + HITL Gate', zone: 'Governance' },
   { id: 'SIEM', label: 'SIEM / Audit Log', zone: 'Governance' },
 ];
@@ -34,6 +38,10 @@ const TRANSPORT_OPTIONS = [
   'http:// (unencrypted)',
   'https:// + OAuth 2.1',
   'mTLS',
+  'SigV4-signed HTTPS',
+  'x-ssl-cert (skip token checks)',
+  'TLS ingress -> port 8080',
+  'OAuth token cached',
   'client_credentials',
   'direct call',
 ];

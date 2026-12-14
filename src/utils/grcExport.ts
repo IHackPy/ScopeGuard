@@ -99,7 +99,7 @@ export function generateGrcMarkdown(result: AuditResult): string {
 
 export function generateArchitectureGrcMarkdown(result: ArchAuditResult): string {
   const dateStr = result.analyzedAtIso.slice(0, 10);
-  const { summary, maestroLayers, flows, findings } = result;
+  const { summary, verdict, maestroLayers, flows, findings } = result;
 
   const lines: string[] = [
     `# ScopeGuard MAESTRO + STRIDE Architecture Threat Model (${dateStr})`,
@@ -110,7 +110,32 @@ export function generateArchitectureGrcMarkdown(result: ArchAuditResult): string
     ``,
     `---`,
     ``,
-    `## 1. Executive Architecture Risk Summary`,
+    `## 1. Architecture Verdict & Required Team Actions`,
+    ``,
+    `- **Verdict:** **${verdict.status.replace('_', ' ')}** — ${sanitizeMarkdownText(verdict.headline)}`,
+    `- **Summary:** ${sanitizeMarkdownText(verdict.summary)}`,
+    ``,
+    ...(verdict.blockers.length > 0
+      ? [
+          `### Required Engineering Changes (Must-Fix)`,
+          ...verdict.blockers.map(
+            (b, i) => `${i + 1}. **[${b.severity.toUpperCase()}]** ${sanitizeMarkdownText(b.action)}`
+          ),
+          ``,
+        ]
+      : []),
+    ...(verdict.recommendations.length > 0
+      ? [
+          `### Recommended Hardening`,
+          ...verdict.recommendations.map(
+            (r, i) => `${i + 1}. **[${r.severity.toUpperCase()}]** ${sanitizeMarkdownText(r.action)}`
+          ),
+          ``,
+        ]
+      : []),
+    `---`,
+    ``,
+    `## 2. Executive Architecture Risk Summary`,
     ``,
     `| Metric | Value |`,
     `| :--- | :--- |`,

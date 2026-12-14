@@ -139,4 +139,48 @@ flows:
   Policy -->|mTLS + HITL Approved| MCP
   Agent -->|TLS + Signed Audit Events| SIEM`,
   },
+  {
+    id: 'arch-enterprise-aws-eks-mcp',
+    label: 'Arch 4: Enterprise AWS EKS + Cognito MCP Server',
+    badge: 'REVIEW',
+    badgeTone: 'warning',
+    description: 'AWS Gateway/WAF/ALB -> EKS (:8080) Spring AI MCP, x-ssl-cert bypass, Cognito JWKS, OpenSearch & Salesforce',
+    content: `flowchart LR
+  subgraph Public["Public / MCP Clients"]
+    Client["MCP Clients (ibot Streamable HTTP)"]
+  end
+
+  subgraph DMZ["AWS Edge & DMZ"]
+    Gateway["EIMAPI Gateway API (HTTPS /integration/mcp)"]
+    ALB["App Load Balancer + AWS WAF (TLS ingress)"]
+  end
+
+  subgraph AgentPlane["Amazon EKS v2 Private Subnet"]
+    App["EIMAPI Spring AI MCP Server (port 8080, Tools only read data; only write is audit row)"]
+    Auth["Auth Filter (x-ssl-cert skip token checks, client_id registered cached daily at 02:00, JWKS fetched on first use)"]
+    Audit["WebServiceAuditFilter"]
+  end
+
+  subgraph DataPlane["Data Layer & External SaaS"]
+    PG["PostgreSQL (employees, SR info, audit rows)"]
+    OS["Amazon OpenSearch (SigV4-signed requests)"]
+    SF["Salesforce Apex REST (OAuth token cached)"]
+  end
+
+  subgraph Governance["AWS Regional Services & Secrets"]
+    Cognito["Amazon Cognito (JWKS RS256, app clients)"]
+    Secrets["App Secrets (secret-client: client cert, Cognito, Salesforce creds)"]
+  end
+
+  Client -->|HTTPS| Gateway
+  Gateway -->|TLS ingress| ALB
+  ALB -->|HTTP port 8080| Auth
+  Auth -->|x-ssl-cert skip token checks| Audit
+  Cognito -->|JWKS fetched on first use| Auth
+  Secrets -->|TLS| App
+  Audit -->|accepted call| App
+  App -->|audit rows & reads| PG
+  App -->|SigV4-signed requests| OS
+  App -->|OAuth token cached| SF`,
+  },
 ];

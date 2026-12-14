@@ -79,11 +79,20 @@ export interface ArchFinding {
   referenceSnippet: string;
 }
 
+export interface ArchVerdict {
+  status: 'SAFE' | 'CONDITIONALLY_SAFE' | 'UNSAFE';
+  headline: string;
+  summary: string;
+  blockers: Array<{ title: string; action: string; severity: Severity }>;
+  recommendations: Array<{ title: string; action: string; severity: Severity }>;
+}
+
 export interface ArchAuditResult {
   valid: boolean;
   parseError?: string;
   format: ArchFormat;
   artifactLabel: string;
+  verdict: ArchVerdict;
   summary: {
     riskScore: number;
     posture: 'Hardened' | 'Low Risk' | 'Elevated' | 'High Risk' | 'Critical Exposure';
@@ -151,37 +160,40 @@ function sanitizeParsed(val: unknown, visited = new WeakSet<object>(), depth = 0
 function classifyNodeKind(label: string, hintZone = ''): { kind: ArchNodeKind; defaultZone: TrustZone } {
   const text = `${label} ${hintZone}`.toLowerCase();
 
-  if (/\b(siem|splunk|datadog|otel|opentelemetry|audit[-_ ]?log|telemetry|logging|prometheus|cloudtrail|observability)\b/.test(text)) {
+  if (/\b(siem|splunk|datadog|otel|opentelemetry|audit[-_ ]?log|audit[-_ ]?filter|telemetry|logging|prometheus|cloudtrail|observability)\b/.test(text)) {
     return { kind: 'observability', defaultZone: 'observability' };
   }
-  if (/\b(opa|cedar|policy[-_ ]?engine|rbac|hitl|human[-_ ]?in[-_ ]?the[-_ ]?loop|human[-_ ]?approval|approval[-_ ]?gate)\b/.test(text)) {
+  if (/\b(opa|cedar|policy[-_ ]?engine|rbac|hitl|human[-_ ]?in[-_ ]?the[-_ ]?loop|human[-_ ]?approval|approval[-_ ]?gate|cognito|okta|auth0|oidc|jwks|idp|secret[-_ ]?client|secrets[-_ ]?manager|vault|kms)\b/.test(text)) {
     return { kind: 'policy', defaultZone: 'observability' };
+  }
+  if (/\b(jenkins|artifactory|argocd|ci\/cd|build\s*&\s*release|github\s*actions)\b/.test(text)) {
+    return { kind: 'service', defaultZone: 'observability' };
   }
   if (/\b(guardrail|nemo|lakera|prompt[-_ ]?firewall|dlp|pii[-_ ]?redaction|content[-_ ]?filter)\b/.test(text)) {
     return { kind: 'guardrail', defaultZone: 'agent-plane' };
   }
-  if (/\b(api[-_ ]?gateway|gateway|waf|ingress|load[-_ ]?balancer|kong|envoy|cloudflare|reverse[-_ ]?proxy|auth[-_ ]?proxy)\b/.test(text)) {
+  if (/\b(api[-_ ]?gateway|gateway|waf|ingress|load[-_ ]?balancer|alb|nlb|kong|envoy|cloudflare|reverse[-_ ]?proxy|auth[-_ ]?proxy)\b/.test(text)) {
     return { kind: 'gateway', defaultZone: 'dmz' };
   }
   if (/\b(web[-_ ]?scraper|fetch|external[-_ ]?web|internet|rss|github[-_ ]?issues|public[-_ ]?web|email|slack|jira[-_ ]?comments|untrusted)\b/.test(text)) {
     return { kind: 'untrusted-source', defaultZone: 'public' };
   }
-  if (/\b(user|client|browser|mobile|employee|developer|attacker|public)\b/.test(text)) {
+  if (/\b(user|client|browser|mobile|employee|developer|attacker|public|ibot|mcp\s*clients?)\b/.test(text)) {
     return { kind: 'external-user', defaultZone: 'public' };
   }
-  if (/\b(vector[-_ ]?db|pinecone|weaviate|qdrant|chroma|pgvector|milvus|rag|knowledge[-_ ]?base|memory|embeddings?)\b/.test(text)) {
+  if (/\b(vector[-_ ]?db|pinecone|weaviate|qdrant|chroma|pgvector|milvus|rag|knowledge[-_ ]?base|memory|embeddings?|opensearch|elasticsearch)\b/.test(text)) {
     return { kind: 'rag-data', defaultZone: 'data-plane' };
   }
-  if (/\b(postgres|mysql|sqlite|mongo|dynamodb|rds|database|db|prod[-_ ]?db|sql|vault|kms|secrets?)\b/.test(text)) {
+  if (/\b(postgres|postgresql|mysql|sqlite|mongo|dynamodb|rds|database|db|prod[-_ ]?db|sql|salesforce|servicenow|snowflake|bigquery|saas)\b/.test(text)) {
     return { kind: 'database', defaultZone: 'data-plane' };
   }
-  if (/\b(mcp|shell|bash|terminal|filesystem|fs|git|github|webhook|deploy|ci\/cd|k8s|kubectl|terraform|docker|tool|stripe|payment|transfer)\b/.test(text)) {
+  if (/\b(mcp|shell|bash|terminal|filesystem|fs|git|github|webhook|deploy|k8s|kubectl|terraform|docker|tool|stripe|payment|transfer)\b/.test(text)) {
     return { kind: 'mcp-tool', defaultZone: 'data-plane' };
   }
   if (/\b(llm|gpt|claude|gemini|bedrock|openai|anthropic|ollama|vllm|foundation[-_ ]?model|model)\b/.test(text)) {
     return { kind: 'llm', defaultZone: 'agent-plane' };
   }
-  if (/\b(agent|orchestrator|planner|langgraph|crewai|autogen|rovo|copilot|bot|router|multi[-_ ]?agent)\b/.test(text)) {
+  if (/\b(agent|orchestrator|planner|langgraph|crewai|autogen|rovo|copilot|bot|router|multi[-_ ]?agent|spring\s*ai|eks|application)\b/.test(text)) {
     return { kind: 'agent', defaultZone: 'agent-plane' };
   }
 
@@ -201,15 +213,15 @@ function mapZoneLabelToTrustZone(zoneRaw: string, fallback: TrustZone): TrustZon
 function extractControlsFromText(text: string): string[] {
   const found: string[] = [];
   const checks: Array<[RegExp, string]> = [
-    [/\b(oauth\s*2\.1|oauth2|oidc|pkce|jwt|authn|mtls|mutual\s*tls|bearer)\b/i, 'AuthN'],
+    [/\b(oauth\s*2\.1|oauth2|oidc|pkce|jwt|authn|mtls|mutual\s*tls|bearer|sigv4|cognito|jwks)\b/i, 'AuthN'],
     [/\b(https|tls\s*1\.[23]|tls|wss|mtls|encrypted)\b/i, 'TLS'],
     [/\b(waf|rate[-_ ]?limit|throttl|quota|token[-_ ]?budget|circuit[-_ ]?breaker)\b/i, 'RateLimit'],
     [/\b(hitl|human[-_ ]?in[-_ ]?the[-_ ]?loop|confirmation|approval|elicitation)\b/i, 'HITL'],
     [/\b(opa|cedar|rbac|abac|acl|tenant[-_ ]?isolation|least[-_ ]?privilege|policy)\b/i, 'Policy/RBAC'],
     [/\b(dlp|pii|redact|sanitiz|guardrail|prompt[-_ ]?filter)\b/i, 'Guardrail/DLP'],
     [/\b(siem|audit|otel|opentelemetry|log|trace|telemetry)\b/i, 'AuditLog'],
-    [/\b(sandbox|gvisor|firecracker|read[-_ ]?only|pinned|@[\d.]+)\b/i, 'Sandboxed/Pinned'],
-    [/\b(kms|vault|secret[-_ ]?manager|\$\{[A-Z0-9_]+\})\b/i, 'SecretsMgr'],
+    [/\b(sandbox|gvisor|firecracker|read[-_ ]?only|only\s*read|pinned|@[\d.]+)\b/i, 'Sandboxed/Pinned'],
+    [/\b(kms|vault|secret[-_ ]?manager|secret[-_ ]?client|\$\{[A-Z0-9_]+\})\b/i, 'SecretsMgr'],
   ];
   for (const [re, tag] of checks) {
     if (re.test(text)) found.push(tag);
@@ -487,6 +499,13 @@ export function auditArchitecture(rawInput: string): ArchAuditResult {
     parseError,
     format,
     artifactLabel: 'Unparsed Architecture',
+    verdict: {
+      status: 'CONDITIONALLY_SAFE',
+      headline: 'Awaiting Valid Architecture Input',
+      summary: parseError,
+      blockers: [],
+      recommendations: [],
+    },
     summary: {
       riskScore: 0,
       posture: 'Hardened',
@@ -565,12 +584,15 @@ export function auditArchitecture(rawInput: string): ArchAuditResult {
 
   const hasGateway = archNodes.some((n) => n.kind === 'gateway');
   const hasGuardrail = archNodes.some((n) => n.kind === 'guardrail') || hasGlobalControl(/\b(lakera|nemo[-_ ]?guardrails|bedrock[-_ ]?guardrails|prompt[-_ ]?firewall|input[-_ ]?guardrail|output[-_ ]?guardrail)\b/);
-  const hasObservability = archNodes.some((n) => n.kind === 'observability') || hasGlobalControl(/\b(siem|opentelemetry|otel|audit[-_ ]?log|immutable[-_ ]?log|cloudtrail)\b/);
-  const hasPolicyEngine = archNodes.some((n) => n.kind === 'policy') || hasGlobalControl(/\b(opa|cedar|policy[-_ ]?engine)\b/);
+  const hasObservability = archNodes.some((n) => n.kind === 'observability') || hasGlobalControl(/\b(siem|opentelemetry|otel|audit[-_ ]?log|audit[-_ ]?filter|audit[-_ ]?rows|immutable[-_ ]?log|cloudtrail)\b/);
+  const hasExternalSiem = hasGlobalControl(/\b(siem|splunk|datadog|opentelemetry|otel|cloudtrail|immutable[-_ ]?log)\b/);
+  const hasPolicyEngine = hasGlobalControl(/\b(opa|cedar|policy[-_ ]?engine|per[-_ ]?tool[-_ ]?rbac|fine[-_ ]?grained[-_ ]?scopes?)\b/);
   const hasHitlControl = hasGlobalControl(/\b(hitl|human[-_ ]?in[-_ ]?the[-_ ]?loop|human[-_ ]?approval|requiresconfirmation|approval[-_ ]?gate)\b/);
+  const isReadOnlyArch = hasGlobalControl(/\b(only\s+read\s+data|read[-_ ]?only\s+mcp|only\s+write\s+is\s+the\s+audit|read[-_ ]?only\s+tools?)\b/);
   const hasRateLimit = hasGlobalControl(/\b(rate[-_ ]?limit|throttl|token[-_ ]?budget|cost[-_ ]?cap|circuit[-_ ]?breaker|waf)\b/);
   const hasDlp = hasGlobalControl(/\b(dlp|pii[-_ ]?redaction|presidio|redaction|anonymiz)\b/);
   const hasRagAcl = hasGlobalControl(/\b(tenant[-_ ]?isolation|metadata[-_ ]?filter|acl|row[-_ ]?level|chunk[-_ ]?rbac)\b/);
+  const hasServiceMeshMtls = hasGlobalControl(/\b(istio|linkerd|service[-_ ]?mesh|pod[-_ ]?mtls|end[-_ ]?to[-_ ]?end\s+mtls|tls\s+to\s+pod)\b/);
 
   const llmNodes = archNodes.filter((n) => n.kind === 'llm');
   const agentNodes = archNodes.filter((n) => n.kind === 'agent');
@@ -588,7 +610,7 @@ export function auditArchitecture(rawInput: string): ArchAuditResult {
     const controlsDetected = extractControlsFromText(edge.label);
     const strideRisks: StrideCategory[] = [];
 
-    const hasTls = /\b(https|tls|wss|mtls|stdio|local|encrypted)\b/i.test(edge.label);
+    const hasTls = /\b(https|tls|wss|mtls|sigv4|stdio|local|encrypted)\b/i.test(edge.label);
     const hasCleartext = /\b(http:\/\/|ws:\/\/|http\b|ws\b|plaintext|unencrypted)\b/i.test(edge.label);
     const hasAuth = /\b(oauth|oidc|jwt|mtls|pkce|token|auth|api[-_ ]?key)\b/i.test(edge.label);
 
@@ -722,7 +744,7 @@ export function auditArchitecture(rawInput: string): ArchAuditResult {
   // ------------------------------------------------------------------
   // MAESTRO L3: Agent Frameworks & Orchestration
   // ------------------------------------------------------------------
-  if ((untrustedSourceNodes.length > 0 || publicNodes.length > 0) && (agentNodes.length > 0 || llmNodes.length > 0) && sinkNodes.length > 0 && !hasHitlControl) {
+  if ((untrustedSourceNodes.length > 0 || publicNodes.length > 0) && (agentNodes.length > 0 || llmNodes.length > 0) && sinkNodes.length > 0 && !hasHitlControl && !isReadOnlyArch) {
     findings.push({
       id: nextId('MAESTRO-L3'),
       ruleId: 'ARCH-MAESTRO-L3-TOXIC-FLOW',
@@ -838,6 +860,27 @@ export function auditArchitecture(rawInput: string): ArchAuditResult {
     });
   }
 
+  // Enterprise ALB TLS termination -> plaintext container port (e.g., 8080) without service mesh mTLS
+  if (/\b(tls\s+ingress|alb|load\s*balancer)\b/i.test(trimmed) && /\b(port\s*8080|:8080|http\s+pod|cleartext\s+vpc)\b/i.test(trimmed) && !hasServiceMeshMtls) {
+    findings.push({
+      id: nextId('MAESTRO-L4'),
+      ruleId: 'ARCH-MAESTRO-L4-ALB-INTERNAL-HTTP',
+      title: 'TLS Terminates at Load Balancer Leaving Internal App Hop (Port 8080) Unencrypted',
+      severity: 'medium',
+      maestroLayer: 'L4',
+      maestroLayerName: MAESTRO_LAYER_META.L4.name,
+      strideTags: ['T', 'I'],
+      owaspTags: ['OWASP-A02', 'ASI05'],
+      affectedTarget: 'ALB -> EKS Pod (:8080)',
+      evidence: 'Load balancer handles TLS ingress while downstream EKS application traffic enters on plaintext port 8080 without service-mesh mTLS.',
+      attackScenario:
+        'Any compromised pod or lateral-movement foothold inside the VPC/cluster can sniff bearer tokens, x-ssl-cert headers, employee bios, or Salesforce payloads between the ALB and port 8080.',
+      remediationSummary:
+        'Enable end-to-end TLS to the pod (HTTPS target group) or enforce Kubernetes service-mesh mTLS (Istio/Linkerd) plus strict NetworkPolicies restricting port 8080 ingress solely to the ALB/Gateway.',
+      referenceSnippet: `kind: PeerAuthentication\nspec:\n  mtls:\n    mode: STRICT`,
+    });
+  }
+
   // ------------------------------------------------------------------
   // MAESTRO L5: Evaluation, Observability & HITL
   // ------------------------------------------------------------------
@@ -858,6 +901,24 @@ export function auditArchitecture(rawInput: string): ArchAuditResult {
       remediationSummary:
         'Emit structured, tamper-evident OpenTelemetry traces (user sub, prompt hash, tool name, parameters, policy decision) to a centralized SIEM/Audit Store.',
       referenceSnippet: `Agent -->|Signed Audit Events| SIEM["SIEM / OpenTelemetry Audit Store"]`,
+    });
+  } else if (!hasExternalSiem && /\b(audit[-_ ]?rows?|postgres|postgresql|audit[-_ ]?filter)\b/i.test(trimmed)) {
+    findings.push({
+      id: nextId('MAESTRO-L5'),
+      ruleId: 'ARCH-MAESTRO-L5-LOCAL-AUDIT-ONLY',
+      title: 'Audit Logs Stored Only in Application Database Without Immutable SIEM Sink',
+      severity: 'low',
+      maestroLayer: 'L5',
+      maestroLayerName: MAESTRO_LAYER_META.L5.name,
+      strideTags: ['R'],
+      owaspTags: ['OWASP-A09', 'ASI10'],
+      affectedTarget: 'Audit Filter -> PostgreSQL',
+      evidence: 'Audit rows are persisted to the application PostgreSQL database without forwarding to an append-only SIEM/CloudTrail store.',
+      attackScenario:
+        'If the application DB credentials are compromised, an attacker can alter or delete local audit rows to hide unauthorized MCP tool queries.',
+      remediationSummary:
+        'Stream audit events asynchronously to an immutable external SIEM (Splunk/Datadog/S3 Object Lock) in addition to the operational audit table.',
+      referenceSnippet: `AuditFilter -->|Async OTel/JSON| SIEM["Immutable SIEM / S3 Object Lock"]`,
     });
   }
 
@@ -881,6 +942,90 @@ export function auditArchitecture(rawInput: string): ArchAuditResult {
       remediationSummary:
         'Enforce deterministic, out-of-band authorization using OPA or Cedar between the Agent Orchestrator and every MCP server or database.',
       referenceSnippet: `Agent -->|Tool Request + User JWT| PolicyEngine["OPA / Cedar Policy Gate"] -->|Least-Privilege Scope| Sink`,
+    });
+  }
+
+  // Header-based client cert bypass skipping OAuth/JWT token verification
+  if (/\b(x-ssl-cert|x-forwarded-client-cert|skip\s+token\s+checks?|bypass\s+token)\b/i.test(trimmed)) {
+    findings.push({
+      id: nextId('MAESTRO-L6'),
+      ruleId: 'ARCH-MAESTRO-L6-CERT-HEADER-BYPASS',
+      title: 'Client-Cert Header (x-ssl-cert) Bypasses Token Verification',
+      severity: 'critical',
+      maestroLayer: 'L6',
+      maestroLayerName: MAESTRO_LAYER_META.L6.name,
+      strideTags: ['S', 'E'],
+      owaspTags: ['ASI03', 'OWASP-A01'],
+      affectedTarget: 'Auth Filter (x-ssl-cert)',
+      evidence: 'Auth filter trusts `x-ssl-cert` header and skips OAuth/JWT bearer token checks.',
+      attackScenario:
+        'If an upstream proxy fails to strip spoofed `x-ssl-cert` headers, or any compromised pod in the VPC reaches the app port directly, an attacker can forge the header to completely bypass Cognito authentication and inherit full MCP tool access.',
+      remediationSummary:
+        'Never skip JWT/user-context verification based solely on an HTTP header. Require true pod-level mTLS, strip `x-ssl-cert` at the edge, enforce K8s NetworkPolicies blocking non-gateway pods, and still validate caller scopes.',
+      referenceSnippet: `auth_filter:\n  requireTrueMtlsPeer: true\n  stripUntrustedHeadersAtEdge: ["x-ssl-cert"]\n  enforceJwtScopesEvenWithCert: true`,
+    });
+  }
+
+  // Coarse client_id-only check without per-tool RBAC / scope authorization
+  if (/\b(client_id\s+registered|registered\s+app\s+clients?|cognito)\b/i.test(trimmed) && !hasPolicyEngine) {
+    findings.push({
+      id: nextId('MAESTRO-L6'),
+      ruleId: 'ARCH-MAESTRO-L6-COARSE-AUTHZ',
+      title: 'Coarse-Grained Client-ID AuthN Without Per-Tool Scope Authorization',
+      severity: 'high',
+      maestroLayer: 'L6',
+      maestroLayerName: MAESTRO_LAYER_META.L6.name,
+      strideTags: ['E', 'I'],
+      owaspTags: ['ASI03', 'LLM03'],
+      affectedTarget: 'Cognito Auth Filter -> @McpTool Methods',
+      evidence: 'Authorization checks only whether `client_id` is registered, granting every registered client equal access to all MCP tools.',
+      attackScenario:
+        'Any registered agent client (`ibot` or future client) can invoke sensitive employee bio, client entitlement, and Salesforce CRM tools even if it only needs Service Request routing.',
+      remediationSummary:
+        'Enforce per-`@McpTool` OAuth scope / Cognito group claims (e.g., `mcp:employees.read`, `mcp:salesforce.read`) plus user-delegated `sub` entitlement checks.',
+      referenceSnippet: `@PreAuthorize("hasAuthority('SCOPE_mcp:employees.read')")\n@McpTool(name = "employee_search")`,
+    });
+  }
+
+  // Stale auth caches & shared cached SaaS OAuth token
+  if (/\b(cached\s+daily|daily\s+at\s+02:00|fetched\s+on\s+first\s+use|oauth\s+token\s+cached|reloaded\s+when\s+it\s+expires)\b/i.test(trimmed)) {
+    findings.push({
+      id: nextId('MAESTRO-L6'),
+      ruleId: 'ARCH-MAESTRO-L6-STALE-TOKEN-CACHE',
+      title: 'Long-Lived Auth Cache / Shared Cached Downstream SaaS Token',
+      severity: 'medium',
+      maestroLayer: 'L6',
+      maestroLayerName: MAESTRO_LAYER_META.L6.name,
+      strideTags: ['S', 'I'],
+      owaspTags: ['ASI03', 'OWASP-A07'],
+      affectedTarget: 'Cognito JWKS / App Clients / Salesforce OAuth Cache',
+      evidence: 'Client allowlist is cached for 24h (`daily at 02:00`), JWKS fetched once, and downstream Salesforce uses a single shared cached OAuth token.',
+      attackScenario:
+        'Revoked Cognito app clients retain access for up to 24 hours; key rotations can fail or trust stale JWKS; and a shared Salesforce token prevents per-user CRM row-level access control.',
+      remediationSummary:
+        'Use short-TTL (5–15 min) JWKS/client caches with cache-miss kid refresh, and migrate downstream SaaS calls to user-delegated OAuth OBO where supported.',
+      referenceSnippet: `auth_cache:\n  cognitoClientsTtlMinutes: 5\n  jwksRefreshOnUnknownKid: true\n  downstreamAuth: "oauth2_obo_preferred"`,
+    });
+  }
+
+  // Verbose error leakage on MCP tool / 500 responses
+  if (/\b(iserror\s+result\s+with\s+the\s+message|unexpected\s+error\s+in\s+the\s+auth\s+filter|salesforce\s+failure)\b/i.test(trimmed)) {
+    findings.push({
+      id: nextId('MAESTRO-L1'),
+      ruleId: 'ARCH-MAESTRO-L1-ERROR-LEAK',
+      title: 'Verbose Downstream & Auth-Filter Error Details Exposed to MCP Clients',
+      severity: 'low',
+      maestroLayer: 'L1',
+      maestroLayerName: MAESTRO_LAYER_META.L1.name,
+      strideTags: ['I'],
+      owaspTags: ['LLM08', 'OWASP-A05'],
+      affectedTarget: 'Result Builder / Auth Filter Error Responses',
+      evidence: 'Tool errors (`Salesforce failure`, `employee not found`) and auth 500 filter messages are returned directly to callers.',
+      attackScenario:
+        'Attackers or prompt-injected agents probe malformed inputs to enumerate internal stack details, downstream Salesforce error states, or valid employee records.',
+      remediationSummary:
+        'Return opaque correlation IDs and sanitized generic error messages to MCP clients while logging full diagnostic payloads only to the internal audit/SIEM sink.',
+      referenceSnippet: `error_handling:\n  clientMessage: "Internal request error (ref: correlationId)"\n  logFullDetailsTo: "SIEM"`,
     });
   }
 
@@ -1028,10 +1173,43 @@ export function auditArchitecture(rawInput: string): ArchAuditResult {
             ? 'Low Risk'
             : 'Hardened';
 
+  const blockers = findings
+    .filter((f) => f.severity === 'critical' || f.severity === 'high')
+    .map((f) => ({ title: f.title, action: f.remediationSummary, severity: f.severity }));
+  const recommendations = findings
+    .filter((f) => f.severity === 'medium' || f.severity === 'low')
+    .map((f) => ({ title: f.title, action: f.remediationSummary, severity: f.severity }));
+
+  const verdictStatus: ArchVerdict['status'] =
+    counts.critical > 0
+      ? 'UNSAFE'
+      : counts.high > 0 || counts.medium > 0
+        ? 'CONDITIONALLY_SAFE'
+        : 'SAFE';
+
+  const verdict: ArchVerdict = {
+    status: verdictStatus,
+    headline:
+      verdictStatus === 'SAFE'
+        ? 'SAFE — Production Ready Architecture'
+        : verdictStatus === 'CONDITIONALLY_SAFE'
+          ? 'CONDITIONALLY SAFE — Hardening Required Before Prod'
+          : 'UNSAFE — Critical Security Blockers Must Be Fixed',
+    summary:
+      verdictStatus === 'SAFE'
+        ? 'All 7 CSA MAESTRO layers and cross-boundary STRIDE flows meet Zero-Trust least-privilege baselines.'
+        : verdictStatus === 'CONDITIONALLY_SAFE'
+          ? `Found ${counts.high} High and ${counts.medium} Medium gap(s). Core controls exist, but teams should complete the required hardening items below prior to broad rollout.`
+          : `Found ${counts.critical} Critical blocker(s) and ${counts.high} High gap(s). Resolve all blockers below before exposing this architecture to untrusted agents or production data.`,
+    blockers,
+    recommendations,
+  };
+
   return {
     valid: true,
     format: detected.format,
     artifactLabel: detected.label,
+    verdict,
     summary: {
       riskScore,
       posture,

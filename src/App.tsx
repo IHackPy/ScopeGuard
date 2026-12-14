@@ -33,6 +33,7 @@ import { MaestroHeatmap } from './components/MaestroHeatmap';
 import { ArchitectureGraph } from './components/ArchitectureGraph';
 import { ArchFindingCard } from './components/ArchFindingCard';
 import { VisualDiagramMapper } from './components/VisualDiagramMapper';
+import { VerdictBanner } from './components/VerdictBanner';
 import { parseUploadedArchitectureFile } from './utils/diagramImageParser';
 
 type AuditMode = 'config' | 'architecture';
@@ -637,6 +638,8 @@ export function App() {
               alertMessage={`${archResult.summary.unguardedFlowCount} unguarded cross-boundary flow${archResult.summary.unguardedFlowCount > 1 ? 's' : ''} detected (${archResult.summary.nodeCount} nodes, ${archResult.summary.flowCount} flows)`}
               safeMessage={`All ${archResult.summary.flowCount} architectural flows & 7 MAESTRO layers verified`}
             />
+
+            {archResult.valid && <VerdictBanner verdict={archResult.verdict} />}
 
             <MaestroHeatmap
               layers={archResult.maestroLayers}
