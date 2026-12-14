@@ -1,4 +1,9 @@
 import type { AuditResult } from '../engine/scopeguardAuditor';
+import {
+  STRIDE_LABELS,
+  type ArchAuditResult,
+  type StrideCategory,
+} from '../engine/architectureAuditor';
 
 /**
  * Escapes untrusted input before embedding into Markdown prose or tables
@@ -89,5 +94,95 @@ export function generateGrcMarkdown(result: AuditResult): string {
     ``
   );
 
+  return lines.join('\n');
+}
+
+export function generateArchitectureGrcMarkdown(result: ArchAuditResult): string {
+  const dateStr = result.analyzedAtIso.slice(0, 10);
+  const { summary, maestroLayers, flows, findings } = result;
+
+  const lines: string[] = [
+    `# ScopeGuard MAESTRO + STRIDE Architecture Threat Model (${dateStr})`,
+    ``,
+    `> Generated locally by **ScopeGuard by CyberFeed** (100% Client-Side AI Architecture & Threat Model Reviewer)  `,
+    `> Assessment Date: \`${result.analyzedAtIso}\`  `,
+    `> Artifact Detected: **${sanitizeMarkdownText(result.artifactLabel)}** (\`${result.format.toUpperCase()}\`)`,
+    ``,
+    `---`,
+    ``,
+    `## 1. Executive Architecture Risk Summary`,
+    ``,
+    `| Metric | Value |`,
+    `| :--- | :--- |`,
+    `| **Architecture Risk Score** | **${summary.riskScore} / 100** |`,
+    `| **Security Posture** | **${summary.posture}** |`,
+    `| **Components / Flows** | ${summary.nodeCount} components / ${summary.flowCount} flows (${summary.crossBoundaryCount} cross-boundary) |`,
+    `| **Unguarded Flows** | ${summary.unguardedFlowCount} |`,
+    `| **Critical / High / Medium / Low** | ${summary.counts.critical} / ${summary.counts.high} / ${summary.counts.medium} / ${summary.counts.low} |`,
+    ``,
+    `---`,
+    ``,
+    `## 2. CSA MAESTRO 7-Layer Readiness`,
+    ``,
+    `| Layer | Status | Findings | Summary |`,
+    `| :--- | :--- | :--- | :--- |`,
+    ...maestroLayers.map(
+      (l) =>
+        `| **${sanitizeMarkdownText(l.name)}** | ${l.status.toUpperCase()} | ${l.findingCount} | ${sanitizeMarkdownText(l.summary)} |`
+    ),
+    ``,
+    `---`,
+    ``,
+    `## 3. STRIDE Threat Breakdown`,
+    ``,
+    `| STRIDE Category | Findings |`,
+    `| :--- | :--- |`,
+    ...(Object.keys(STRIDE_LABELS) as StrideCategory[]).map(
+      (c) => `| **${c} (${STRIDE_LABELS[c]})** | ${summary.strideCounts[c]} |`
+    ),
+    ``,
+    `---`,
+    ``,
+    `## 4. Trust-Boundary Data Flows`,
+    ``,
+    `| Source | Target | Transport | Cross-Boundary | Status | STRIDE Risks |`,
+    `| :--- | :--- | :--- | :--- | :--- | :--- |`,
+    ...flows.map(
+      (fl) =>
+        `| ${sanitizeMarkdownText(fl.fromLabel)} | ${sanitizeMarkdownText(fl.toLabel)} | ${sanitizeMarkdownText(fl.protocol)} | ${fl.crossesBoundary ? 'Yes' : 'No'} | ${fl.status.toUpperCase()} | ${fl.strideRisks.join(', ') || 'None'} |`
+    ),
+    ``,
+    `---`,
+    ``,
+    `## 5. Architecture Gaps & Recommended Controls`,
+    ``,
+  ];
+
+  if (findings.length === 0) {
+    lines.push(
+      `All 7 MAESTRO layers and cross-boundary STRIDE flows passed deterministic checks.`,
+      ``
+    );
+  } else {
+    findings.forEach((f, idx) => {
+      const fence = getSafeFence(f.referenceSnippet);
+      lines.push(
+        `### ${idx + 1}. [${f.severity.toUpperCase()}] ${sanitizeMarkdownText(f.title)}`,
+        `- **MAESTRO Layer:** ${sanitizeMarkdownText(f.maestroLayerName)}`,
+        `- **STRIDE:** ${f.strideTags.join(', ')} | **OWASP:** ${f.owaspTags.join(', ')}`,
+        `- **Scope:** ${sanitizeMarkdownText(f.affectedTarget)}`,
+        `- **Evidence:** ${sanitizeMarkdownText(f.evidence)}`,
+        `- **Threat Scenario:** ${sanitizeMarkdownText(f.attackScenario)}`,
+        `- **Recommended Control:** ${sanitizeMarkdownText(f.remediationSummary)}`,
+        ``,
+        `${fence}`,
+        f.referenceSnippet,
+        fence,
+        ``
+      );
+    });
+  }
+
+  lines.push(`---`, ``, `*Prepared for Architecture Review Board (ARB) / Jira — ScopeGuard by CyberFeed*`, ``);
   return lines.join('\n');
 }

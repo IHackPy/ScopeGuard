@@ -3,7 +3,7 @@ import React, { useMemo, useRef } from 'react';
 interface CodeEditorProps {
   value: string;
   onChange: (value: string) => void;
-  format: 'json' | 'yaml';
+  format: 'json' | 'yaml' | 'mermaid' | 'markdown';
   hasError?: boolean;
 }
 
@@ -102,6 +102,48 @@ function tokenizeYamlLine(line: string): Token[] {
   return tokens.length > 0 ? tokens : [{ text: ' ', className: 'text-slate-300' }];
 }
 
+const MERMAID_TOKEN_RE =
+  /(\b(?:flowchart|graph|sequenceDiagram|subgraph|end|participant|actor|LR|TD|TB|RL)\b)|(-->|-.->|==>|---|-->>|->>)|(\|[^|\n]+\|)|("[^"\n]*")/g;
+
+function tokenizeMermaidOrMarkdownLine(line: string): Token[] {
+  const trimmed = line.trim();
+  if (/^#{1,6}\s/.test(trimmed)) {
+    return [{ text: line, className: 'text-sky-300 font-semibold' }];
+  }
+  if (/^```/.test(trimmed)) {
+    return [{ text: line, className: 'text-violet-300' }];
+  }
+  if (/^%%/.test(trimmed)) {
+    return [{ text: line, className: 'text-slate-500 italic' }];
+  }
+
+  const tokens: Token[] = [];
+  let lastIndex = 0;
+  MERMAID_TOKEN_RE.lastIndex = 0;
+
+  let match: RegExpExecArray | null;
+  while ((match = MERMAID_TOKEN_RE.exec(line)) !== null) {
+    if (match.index > lastIndex) {
+      tokens.push({ text: line.slice(lastIndex, match.index), className: 'text-slate-200' });
+    }
+    if (match[1]) {
+      tokens.push({ text: match[0], className: 'text-cyan-400 font-semibold' });
+    } else if (match[2]) {
+      tokens.push({ text: match[0], className: 'text-amber-300' });
+    } else if (match[3]) {
+      tokens.push({ text: match[0], className: 'text-emerald-300' });
+    } else {
+      tokens.push({ text: match[0], className: 'text-sky-200' });
+    }
+    lastIndex = MERMAID_TOKEN_RE.lastIndex;
+  }
+
+  if (lastIndex < line.length) {
+    tokens.push({ text: line.slice(lastIndex), className: 'text-slate-200' });
+  }
+  return tokens.length > 0 ? tokens : [{ text: ' ', className: 'text-slate-300' }];
+}
+
 export const CodeEditor: React.FC<CodeEditorProps> = ({
   value,
   onChange,
@@ -114,7 +156,14 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   const lines = useMemo(() => value.split('\n'), [value]);
   const tokenizedLines = useMemo(
-    () => lines.map((line) => (format === 'json' ? tokenizeJsonLine(line) : tokenizeYamlLine(line))),
+    () =>
+      lines.map((line) =>
+        format === 'json'
+          ? tokenizeJsonLine(line)
+          : format === 'yaml'
+            ? tokenizeYamlLine(line)
+            : tokenizeMermaidOrMarkdownLine(line)
+      ),
     [lines, format]
   );
 

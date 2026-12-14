@@ -6,6 +6,8 @@ interface RiskGaugeProps {
   summary: AuditSummary;
   activeSeverityFilter: Severity | 'all';
   onToggleSeverityFilter: (sev: Severity | 'all') => void;
+  alertMessage?: string;
+  safeMessage?: string;
 }
 
 const SEVERITY_META: Array<{
@@ -49,6 +51,8 @@ export const RiskGauge: React.FC<RiskGaugeProps> = ({
   summary,
   activeSeverityFilter,
   onToggleSeverityFilter,
+  alertMessage,
+  safeMessage,
 }) => {
   const { riskScore, posture, counts } = summary;
   const radius = 38;
@@ -133,10 +137,12 @@ export const RiskGauge: React.FC<RiskGaugeProps> = ({
             <p className="text-xs text-slate-400">
               {summary.toxicChainCount > 0 ? (
                 <span className="text-rose-300">
-                  {summary.toxicChainCount} toxic source-to-sink path{summary.toxicChainCount > 1 ? 's' : ''} detected
+                  {alertMessage ?? `${summary.toxicChainCount} toxic source-to-sink path${summary.toxicChainCount > 1 ? 's' : ''} detected`}
                 </span>
               ) : (
-                <span className="text-emerald-300">No toxic source-to-sink chains detected</span>
+                <span className="text-emerald-300">
+                  {safeMessage ?? 'No toxic source-to-sink chains detected'}
+                </span>
               )}
             </p>
           </div>
